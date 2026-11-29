@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "9497047d_78f04acb",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 3917
+      },
+      "writtenOn": "2026-11-29T16:50:38Z",
+      "side": 1,
+      "message": "this chain/app needs proper re-work but it is useful now to check nicepool DVB-T",
+      "revId": "7c0c119030141a0efcc740324cc72807012604c1",
+      "serverId": "1ec6b3db-b2c1-4fa4-84a2-4c7efe89ba71"
+    }
+  ]
+}
