@@ -111,6 +111,7 @@ public class MpegTsDefaultAudioTrackRenderer extends TrackRenderer implements Me
     private SampleHolder mSampleHolder;
     private String mDecodingMime;
     private boolean mFormatConfigured;
+    private boolean mAudioTrackConfigured;
     private int mSampleSize;
     private final ByteBuffer mOutputBuffer;
     private AudioDecoder mAudioDecoder;
@@ -316,8 +317,14 @@ public class MpegTsDefaultAudioTrackRenderer extends TrackRenderer implements Me
             }
             // Process only one sample at a time for doSomeWork() when using FFmpeg decoder.
             if (processOutput()) {
+                if (!mOutputReady && mUseFrameworkDecoder) {
+                    drainOutputBuffer();
+                }
                 if (!mOutputReady) {
                     while (feedInputBuffer()) {
+                        if (mUseFrameworkDecoder) {
+                            drainOutputBuffer();
+                        }
                         if (mOutputReady) break;
                     }
                 }
@@ -363,6 +370,7 @@ public class MpegTsDefaultAudioTrackRenderer extends TrackRenderer implements Me
     private void releaseDecoder() {
         if (mAudioDecoder != null) {
             mAudioDecoder.release();
+            mAudioDecoder = null;
         }
     }
 
@@ -377,6 +385,7 @@ public class MpegTsDefaultAudioTrackRenderer extends TrackRenderer implements Me
     private void onInputFormatChanged(MediaFormatHolder formatHolder) throws ExoPlaybackException {
         String mimeType = formatHolder.format.mimeType;
         mUseFrameworkDecoder = MediaCodecAudioDecoder.supportMimeType(mSelector, mimeType);
+        releaseDecoder();
         if (mUseFrameworkDecoder) {
             mAudioDecoder = new MediaCodecAudioDecoder(mSelector);
             mFormat = formatHolder.format;
@@ -391,16 +400,16 @@ public class MpegTsDefaultAudioTrackRenderer extends TrackRenderer implements Me
             mSampleHolder = new SampleHolder(SampleHolder.BUFFER_REPLACEMENT_MODE_DIRECT);
             mSampleHolder.ensureSpaceForWrite(DEFAULT_INPUT_BUFFER_SIZE);
             mFormat = formatHolder.format;
-            releaseDecoder();
         }
         mFormatConfigured = true;
+        mAudioTrackConfigured = false;
         mMonitor.setEncoding(mimeType);
         if (DEBUG && !mUseFrameworkDecoder) {
             Log.d(TAG, "AudioTrack was configured to FORMAT: " + mFormat.toString());
         }
         clearDecodeState();
         if (!mUseFrameworkDecoder) {
-            AUDIO_TRACK.reconfigure(mFormat.getFrameworkMediaFormatV16(), 0);
+            mAudioTrackConfigured = AUDIO_TRACK.reconfigure(mFormat.getFrameworkMediaFormatV16(), 0);
         }
     }
 
@@ -411,14 +420,51 @@ public class MpegTsDefaultAudioTrackRenderer extends TrackRenderer implements Me
         clearDecodeState();
         int audioBufferSize = sampleSize * BUFFERED_SAMPLES_IN_AUDIOTRACK;
         mSampleSize = sampleSize;
-        AUDIO_TRACK.reconfigure(mFormat.getFrameworkMediaFormatV16(), audioBufferSize);
+        mAudioTrackConfigured =
+                AUDIO_TRACK.reconfigure(mFormat.getFrameworkMediaFormatV16(), audioBufferSize);
     }
 
     private void onOutputFormatChanged(android.media.MediaFormat format) {
         if (DEBUG) {
-            Log.d(TAG, "AudioTrack was configured to FORMAT: " + format.toString());
+            Log.d(TAG, "AudioTrack was configured to FORMAT: " + format);
         }
-        AUDIO_TRACK.reconfigure(format, 0);
+        mAudioTrackConfigured = AUDIO_TRACK.reconfigure(format, 0);
+    }
+
+    private boolean drainOutputBuffer() {
+        if (!mUseFrameworkDecoder || mAudioDecoder == null || mOutputReady) {
+            return false;
+        }
+        MediaCodecAudioDecoder decoder = (MediaCodecAudioDecoder) mAudioDecoder;
+        while (true) {
+            int outputIndex = decoder.getOutputIndex();
+            if (outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                onOutputFormatChanged(decoder.getOutputFormat());
+                continue;
+            } else if (outputIndex == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED) {
+                continue;
+            } else if (outputIndex < 0) {
+                return false;
+            }
+            if (decoder.maybeDecodeOnlyIndex()) {
+                AUDIO_TRACK.handleDiscontinuity();
+                continue;
+            }
+            if (!mAudioTrackConfigured) {
+                onOutputFormatChanged(decoder.getOutputFormat());
+            }
+            ByteBuffer outputBuffer = decoder.getDecodedSample();
+            long presentationTimeUs = decoder.getDecodedTimeUs();
+            if (!mAudioTrackConfigured
+                    || outputBuffer == null
+                    || outputBuffer.remaining() == 0
+                    || presentationTimeUs < 0) {
+                decoder.releaseOutputBuffer();
+                continue;
+            }
+            decodeDone(outputBuffer, presentationTimeUs);
+            return true;
+        }
     }
 
     private boolean feedInputBuffer() throws IOException, ExoPlaybackException {
@@ -485,23 +531,11 @@ public class MpegTsDefaultAudioTrackRenderer extends TrackRenderer implements Me
                     }
                     if (mAudioDecoder != null) {
                         mAudioDecoder.decode(mSampleHolder);
-                        if (mUseFrameworkDecoder) {
-                            int outputIndex =
-                                    ((MediaCodecAudioDecoder) mAudioDecoder).getOutputIndex();
-                            if (outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                                onOutputFormatChanged(mAudioDecoder.getOutputFormat());
-                                return true;
-                            } else if (outputIndex < 0) {
-                                return true;
-                            }
-                            if (((MediaCodecAudioDecoder) mAudioDecoder).maybeDecodeOnlyIndex()) {
-                                AUDIO_TRACK.handleDiscontinuity();
-                                return true;
-                            }
+                        if (!mUseFrameworkDecoder) {
+                            ByteBuffer outputBuffer = mAudioDecoder.getDecodedSample();
+                            long presentationTimeUs = mAudioDecoder.getDecodedTimeUs();
+                            decodeDone(outputBuffer, presentationTimeUs);
                         }
-                        ByteBuffer outputBuffer = mAudioDecoder.getDecodedSample();
-                        long presentationTimeUs = mAudioDecoder.getDecodedTimeUs();
-                        decodeDone(outputBuffer, presentationTimeUs);
                     } else {
                         decodeDone(mSampleHolder.data, mSampleHolder.timeUs);
                     }
@@ -521,6 +555,22 @@ public class MpegTsDefaultAudioTrackRenderer extends TrackRenderer implements Me
                 return false;
             }
             return true;
+        }
+
+        if (!mAudioTrackConfigured) {
+            if (mUseFrameworkDecoder && mAudioDecoder != null) {
+                onOutputFormatChanged(mAudioDecoder.getOutputFormat());
+            } else if (!mUseFrameworkDecoder && mFormat != null) {
+                mAudioTrackConfigured =
+                        AUDIO_TRACK.reconfigure(mFormat.getFrameworkMediaFormatV16(), 0);
+            }
+            if (!mAudioTrackConfigured) {
+                mOutputReady = false;
+                if (mUseFrameworkDecoder && mAudioDecoder != null) {
+                    ((MediaCodecAudioDecoder) mAudioDecoder).releaseOutputBuffer();
+                }
+                return true;
+            }
         }
 
         ensureAudioTrackInitialized();
@@ -628,7 +678,7 @@ public class MpegTsDefaultAudioTrackRenderer extends TrackRenderer implements Me
         }
 
         mOutputBuffer.clear();
-        Assertions.checkState(mOutputBuffer.remaining() >= outputBuffer.limit());
+        Assertions.checkState(mOutputBuffer.remaining() >= outputBuffer.remaining());
 
         mOutputBuffer.put(outputBuffer);
         if (presentationTimeUs == mPresentationTimeUs) {

@@ -192,6 +192,12 @@ public class MediaCodecAudioDecoder extends AudioDecoder {
 
     @Override
     public android.media.MediaFormat getOutputFormat() {
+        if (mCodec == null) {
+            return null;
+        }
+        if (mOutputIndex >= 0) {
+            return mCodec.getOutputFormat(mOutputIndex);
+        }
         return mCodec.getOutputFormat();
     }
 
@@ -215,6 +221,10 @@ public class MediaCodecAudioDecoder extends AudioDecoder {
         }
         if (mIsNewIndex) {
             mMediaCodecOutputBuffer = mCodec.getOutputBuffer(mOutputIndex);
+            if (mMediaCodecOutputBuffer != null) {
+                mMediaCodecOutputBuffer.position(mOutputBufferInfo.offset);
+                mMediaCodecOutputBuffer.limit(mOutputBufferInfo.offset + mOutputBufferInfo.size);
+            }
         }
         return mMediaCodecOutputBuffer;
     }
@@ -226,8 +236,10 @@ public class MediaCodecAudioDecoder extends AudioDecoder {
 
     /** Releases the output buffer after rendering. */
     public void releaseOutputBuffer() {
-        mCodecCounters.renderedOutputBufferCount++;
-        mCodec.releaseOutputBuffer(mOutputIndex, false);
-        mOutputIndex = INDEX_INVALID;
+        if (mCodec != null && mOutputIndex >= 0) {
+            mCodecCounters.renderedOutputBufferCount++;
+            mCodec.releaseOutputBuffer(mOutputIndex, false);
+            mOutputIndex = INDEX_INVALID;
+        }
     }
 }

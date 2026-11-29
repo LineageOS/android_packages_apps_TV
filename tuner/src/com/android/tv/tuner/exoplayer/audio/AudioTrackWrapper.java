@@ -109,13 +109,21 @@ public class AudioTrackWrapper {
         mAudioTrack.setVolume(volume);
     }
 
-    public void reconfigure(MediaFormat format, int audioBufferSize) {
+    public boolean reconfigure(MediaFormat format, int audioBufferSize) {
         if (!mIsEnabled || format == null) {
-            return;
+            return false;
         }
         String mimeType = format.getString(MediaFormat.KEY_MIME);
+        if (mimeType == null
+                || !format.containsKey(MediaFormat.KEY_CHANNEL_COUNT)
+                || !format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+            return false;
+        }
         int channelCount = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
         int sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE);
+        if (channelCount <= 0 || channelCount > 8 || sampleRate <= 0) {
+            return false;
+        }
         int pcmEncoding;
         try {
             pcmEncoding = format.getInteger(MediaFormat.KEY_PCM_ENCODING);
@@ -138,6 +146,7 @@ public class AudioTrackWrapper {
                             * BUFFERED_SAMPLES_IN_AUDIOTRACK;
         }
         mAudioTrack.configure(mimeType, channelCount, sampleRate, pcmEncoding, audioBufferSize);
+        return true;
     }
 
     public void handleDiscontinuity() {
