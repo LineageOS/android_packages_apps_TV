@@ -603,11 +603,31 @@ public class ChannelDataManager implements Handler.Callback {
 
         if (channelId <= 0) {
             values.put(TvContract.Channels.COLUMN_INPUT_ID, mInputId);
-            values.put(
-                    TvContract.Channels.COLUMN_TYPE,
-                    "QAM256".equals(channel.getModulation())
-                            ? TvContract.Channels.TYPE_ATSC_C
-                            : TvContract.Channels.TYPE_ATSC_T);
+            String channelType;
+            switch (channel.getDeliverySystemType()) {
+                case DELIVERY_SYSTEM_DVBT:
+                    channelType = TvContract.Channels.TYPE_DVB_T;
+                    break;
+                case DELIVERY_SYSTEM_DVBT2:
+                    channelType = TvContract.Channels.TYPE_DVB_T2;
+                    break;
+                case DELIVERY_SYSTEM_DVBC:
+                    channelType = TvContract.Channels.TYPE_DVB_C;
+                    break;
+                case DELIVERY_SYSTEM_DVBS:
+                    channelType = TvContract.Channels.TYPE_DVB_S;
+                    break;
+                case DELIVERY_SYSTEM_DVBS2:
+                    channelType = TvContract.Channels.TYPE_DVB_S2;
+                    break;
+                default:
+                    channelType =
+                            "QAM256".equals(channel.getModulation())
+                                    ? TvContract.Channels.TYPE_ATSC_C
+                                    : TvContract.Channels.TYPE_ATSC_T;
+                    break;
+            }
+            values.put(TvContract.Channels.COLUMN_TYPE, channelType);
             values.put(TvContract.Channels.COLUMN_SERVICE_ID, channel.getProgramNumber());
 
             // ATSC doesn't have original_network_id

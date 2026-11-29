@@ -215,7 +215,8 @@ public abstract class BaseTunerSetupActivity extends SetupActivity {
                 }
                 return true;
             case ConnectionTypeFragment.ACTION_CATEGORY:
-                if (mTunerHalCreator.getOrCreate() == null) {
+                Tuner tunerHal = mTunerHalCreator.getOrCreate();
+                if (tunerHal == null) {
                     finish();
                     Toast.makeText(
                                     getApplicationContext(),
@@ -224,10 +225,26 @@ public abstract class BaseTunerSetupActivity extends SetupActivity {
                             .show();
                     return true;
                 }
+                int scanFileResId = CHANNEL_MAP_SCAN_FILE[actionId];
+                int[] deliverySystemTypes = tunerHal.getDeliverySystemTypes();
+                if (deliverySystemTypes != null) {
+                    boolean supportsDvbt = false;
+                    boolean supportsAtsc = false;
+                    for (int type : deliverySystemTypes) {
+                        if (type == Tuner.DELIVERY_SYSTEM_DVBT
+                                || type == Tuner.DELIVERY_SYSTEM_DVBT2) {
+                            supportsDvbt = true;
+                        } else if (type == Tuner.DELIVERY_SYSTEM_ATSC) {
+                            supportsAtsc = true;
+                        }
+                    }
+                    if (supportsDvbt && !supportsAtsc) {
+                        scanFileResId = R.raw.ut_euro_dvbt_all;
+                    }
+                }
                 mLastScanFragment = new ScanFragment();
                 Bundle args1 = new Bundle();
-                args1.putInt(
-                        ScanFragment.EXTRA_FOR_CHANNEL_SCAN_FILE, CHANNEL_MAP_SCAN_FILE[actionId]);
+                args1.putInt(ScanFragment.EXTRA_FOR_CHANNEL_SCAN_FILE, scanFileResId);
                 args1.putInt(KEY_TUNER_TYPE, mTunerType);
                 args1.putString(ScanFragment.EXTRA_FOR_INPUT_ID, mInputId);
                 mLastScanFragment.setArguments(args1);

@@ -37,6 +37,7 @@ public abstract class TunerHal implements Tuner {
 
     @DeliverySystemType private int mDeliverySystemType;
     @DeliverySystemType private int[] mDeliverySystemTypes;
+    @DeliverySystemType private int mCurrentDeliverySystemType = DELIVERY_SYSTEM_UNDEFINED;
     private boolean mIsStreaming;
     private int mFrequency;
     private String mModulation;
@@ -49,6 +50,7 @@ public abstract class TunerHal implements Tuner {
 
     protected TunerHal(Context context) {
         mIsStreaming = false;
+        mCurrentDeliverySystemType = DELIVERY_SYSTEM_UNDEFINED;
         mFrequency = -1;
         mModulation = null;
     }
@@ -139,7 +141,9 @@ public abstract class TunerHal implements Tuner {
 
         // When tuning to a new channel in the same frequency, there's no need to stop current tuner
         // device completely and the only thing necessary for tuning is reopening pid filters.
-        if (mFrequency == frequency && Objects.equals(mModulation, modulation)) {
+        if (mCurrentDeliverySystemType == deliverySystemType
+                && mFrequency == frequency
+                && Objects.equals(mModulation, modulation)) {
             addPidFilter(PID_PAT, FILTER_TYPE_OTHER);
             addPidFilter(PID_ATSC_SI_BASE, FILTER_TYPE_OTHER);
             if (Tuner.isDvbDeliverySystem(deliverySystemType)) {
@@ -178,6 +182,7 @@ public abstract class TunerHal implements Tuner {
                 addPidFilter(PID_DVB_SDT, FILTER_TYPE_OTHER);
                 addPidFilter(PID_DVB_EIT, FILTER_TYPE_OTHER);
             }
+            mCurrentDeliverySystemType = deliverySystemType;
             mFrequency = frequency;
             mModulation = modulation;
             mIsStreaming = true;
@@ -239,6 +244,7 @@ public abstract class TunerHal implements Tuner {
             nativeStopTune(getDeviceId());
         }
         mIsStreaming = false;
+        mCurrentDeliverySystemType = DELIVERY_SYSTEM_UNDEFINED;
         mFrequency = -1;
         mModulation = null;
     }
