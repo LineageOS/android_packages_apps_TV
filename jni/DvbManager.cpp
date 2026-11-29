@@ -297,6 +297,9 @@ int DvbManager::tuneInternal(JNIEnv *env, jobject thiz,
             openDvbDvr(env, thiz);
             return 0;
         }
+        if (mDvbApiVersion == DVB_API_VERSION5) {
+            usleep(FE_LOCK_CHECK_INTERNAL_US);
+        }
     }
 
     return -1;
@@ -379,20 +382,11 @@ int DvbManager::startTsPidFilter(JNIEnv *env, jobject thiz, int pid, int filterT
     memset(&filter, 0, sizeof(filter));
     filter.pid = pid;
     filter.input = DMX_IN_FRONTEND;
-    switch (filterType) {
-        case FILTER_TYPE_AUDIO:
-            filter.pes_type = DMX_PES_AUDIO;
-            break;
-        case FILTER_TYPE_VIDEO:
-            filter.pes_type = DMX_PES_VIDEO;
-            break;
-        case FILTER_TYPE_PCR:
-            filter.pes_type = DMX_PES_PCR;
-            break;
-        default:
-            filter.pes_type = DMX_PES_OTHER;
-            break;
-    }
+    (void)filterType;
+    // Always use DMX_PES_OTHER with DMX_OUT_TS_TAP so hardware demuxes route
+    // every filtered PID (including video/audio/PCR) to the DVR TS tap rather
+    // than hardware ES decoders.
+    filter.pes_type = DMX_PES_OTHER;
     filter.output = DMX_OUT_TS_TAP;
     filter.flags |= (DMX_CHECK_CRC | DMX_IMMEDIATE_START);
 
@@ -554,7 +548,9 @@ int* DvbManager::getDeliverySystemTypes(JNIEnv *env, jobject thiz) {
         }
     } else {
         mDvbApiVersion = DVB_API_VERSION5;
-        for (unsigned int i = 0; i < feProp.props[0].u.buffer.len; i++) {
+        unsigned int maxCount =
+                sizeof(mDeliverySystemTypes) / sizeof(mDeliverySystemTypes[0]);
+        for (unsigned int i = 0; i < feProp.props[0].u.buffer.len && i < maxCount; i++) {
             switch (feProp.props[0].u.buffer.data[i]) {
                 case SYS_DVBT:
                     mDeliverySystemTypes[i] = DELIVERY_SYSTEM_DVBT;
