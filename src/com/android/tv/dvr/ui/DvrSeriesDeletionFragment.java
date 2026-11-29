@@ -29,7 +29,6 @@ import android.widget.Toast;
 import com.android.tv.R;
 import com.android.tv.TvSingletons;
 import com.android.tv.common.SoftPreconditions;
-import com.android.tv.common.util.PermissionUtils;
 import com.android.tv.dvr.DvrDataManager;
 import com.android.tv.dvr.DvrManager;
 import com.android.tv.dvr.DvrWatchedPositionManager;
@@ -226,23 +225,7 @@ public class DvrSeriesDeletionFragment extends GuidedStepFragment {
             }
         }
         ((DvrSeriesDeletionActivity) getActivity()).setIdsToDelete(mIdsToDelete);
-        if (!PermissionUtils.hasWriteExternalStorage(getContext())
-                && doesAnySelectedRecordedProgramNeedWritePermission()) {
-            DvrUiHelper.showWriteStoragePermissionRationaleDialog(getActivity());
-        } else {
-            deleteSelectedIds();
-        }
-    }
-
-    private boolean doesAnySelectedRecordedProgramNeedWritePermission() {
-        for (RecordedProgram r : mRecordings) {
-            if (mIdsToDelete.contains(r.getId())
-                    && DvrManager.isFile(r.getDataUri())
-                    && !DvrManager.isFromBundledInput(r)) {
-                return true;
-            }
-        }
-        return false;
+        deleteSelectedIds();
     }
 
     private void deleteSelectedIds() {

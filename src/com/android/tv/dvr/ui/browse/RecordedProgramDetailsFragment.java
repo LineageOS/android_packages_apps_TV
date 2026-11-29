@@ -24,12 +24,10 @@ import androidx.leanback.widget.OnActionClickedListener;
 import androidx.leanback.widget.SparseArrayObjectAdapter;
 import com.android.tv.R;
 import com.android.tv.TvSingletons;
-import com.android.tv.common.util.PermissionUtils;
 import com.android.tv.dvr.DvrDataManager;
 import com.android.tv.dvr.DvrManager;
 import com.android.tv.dvr.DvrWatchedPositionManager;
 import com.android.tv.dvr.data.RecordedProgram;
-import com.android.tv.dvr.ui.DvrUiHelper;
 import com.android.tv.ui.DetailsActivity;
 
 /** {@link androidx.leanback.app.DetailsFragment} for recorded program in DVR. */
@@ -148,15 +146,9 @@ public class RecordedProgramDetailsFragment extends DvrDetailsFragment
     }
 
     private void delete() {
-        if (!PermissionUtils.hasWriteExternalStorage(getContext())
-                && DvrManager.isFile(mRecordedProgram.getDataUri())
-                && !DvrManager.isFromBundledInput(mRecordedProgram)) {
-            DvrUiHelper.showWriteStoragePermissionRationaleDialog(getActivity());
-        } else {
-            DvrManager dvrManager = TvSingletons.getSingletons(getActivity()).getDvrManager();
-            dvrManager.removeRecordedProgram(mRecordedProgram, true);
-            getActivity().finish();
-        }
+        DvrManager dvrManager = TvSingletons.getSingletons(getActivity()).getDvrManager();
+        dvrManager.removeRecordedProgram(mRecordedProgram, true);
+        getActivity().finish();
     }
 
     @Override
