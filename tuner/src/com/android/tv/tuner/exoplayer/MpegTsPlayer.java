@@ -447,6 +447,11 @@ public class MpegTsPlayer
                 mTextRenderer, Cea708TextTrackRenderer.MSG_ENABLE_CLOSED_CAPTION, enable);
     }
 
+    /** Returns the {@link AudioCapabilities} of the current device, or {@code null} if unknown. */
+    public AudioCapabilities getAudioCapabilities() {
+        return mAudioCapabilities;
+    }
+
     /** Returns {@code true} when AC3 audio can be played, {@code false} otherwise. */
     public boolean isAc3Playable() {
         return mAudioCapabilities != null

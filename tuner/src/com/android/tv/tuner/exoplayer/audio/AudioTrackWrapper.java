@@ -16,6 +16,7 @@
 
 package com.android.tv.tuner.exoplayer.audio;
 
+import android.media.AudioFormat;
 import android.media.MediaFormat;
 import com.google.android.exoplayer.C;
 import com.google.android.exoplayer.audio.AudioTrack;
@@ -29,6 +30,7 @@ import java.nio.ByteBuffer;
 public class AudioTrackWrapper {
     private static final int PCM16_FRAME_BYTES = 2;
     private static final int AC3_FRAMES_IN_ONE_SAMPLE = 1536;
+    private static final int MIN_PASSTHROUGH_BUFFER_SIZE = 20480;
     private static final int BUFFERED_SAMPLES_IN_AUDIOTRACK =
             MpegTsDefaultAudioTrackRenderer.BUFFERED_SAMPLES_IN_AUDIOTRACK;
     private final AudioTrack mAudioTrack = new AudioTrack();
@@ -144,9 +146,53 @@ public class AudioTrackWrapper {
                             * PCM16_FRAME_BYTES
                             * AC3_FRAMES_IN_ONE_SAMPLE
                             * BUFFERED_SAMPLES_IN_AUDIOTRACK;
+        } else {
+            int encoding = getPassthroughEncoding(mimeType);
+            if (encoding != AudioFormat.ENCODING_INVALID) {
+                int channelMask = getChannelMask(channelCount);
+                int minBufferSize =
+                        android.media.AudioTrack.getMinBufferSize(
+                                sampleRate, channelMask, encoding);
+                audioBufferSize = Math.max(audioBufferSize, MIN_PASSTHROUGH_BUFFER_SIZE);
+                if (minBufferSize > 0) {
+                    audioBufferSize = Math.max(audioBufferSize, minBufferSize * 2);
+                }
+            }
         }
         mAudioTrack.configure(mimeType, channelCount, sampleRate, pcmEncoding, audioBufferSize);
         return true;
+    }
+
+    private static int getPassthroughEncoding(String mimeType) {
+        if (MediaFormat.MIMETYPE_AUDIO_AC3.equalsIgnoreCase(mimeType)) {
+            return AudioFormat.ENCODING_AC3;
+        } else if (MediaFormat.MIMETYPE_AUDIO_EAC3.equalsIgnoreCase(mimeType)) {
+            return AudioFormat.ENCODING_E_AC3;
+        }
+        return AudioFormat.ENCODING_INVALID;
+    }
+
+    private static int getChannelMask(int channelCount) {
+        switch (channelCount) {
+            case 1:
+                return AudioFormat.CHANNEL_OUT_MONO;
+            case 2:
+                return AudioFormat.CHANNEL_OUT_STEREO;
+            case 3:
+                return AudioFormat.CHANNEL_OUT_STEREO | AudioFormat.CHANNEL_OUT_FRONT_CENTER;
+            case 4:
+                return AudioFormat.CHANNEL_OUT_QUAD;
+            case 5:
+                return AudioFormat.CHANNEL_OUT_QUAD | AudioFormat.CHANNEL_OUT_FRONT_CENTER;
+            case 6:
+                return AudioFormat.CHANNEL_OUT_5POINT1;
+            case 7:
+                return AudioFormat.CHANNEL_OUT_5POINT1 | AudioFormat.CHANNEL_OUT_BACK_CENTER;
+            case 8:
+                return C.CHANNEL_OUT_7POINT1_SURROUND;
+            default:
+                return AudioFormat.CHANNEL_OUT_STEREO;
+        }
     }
 
     public void handleDiscontinuity() {

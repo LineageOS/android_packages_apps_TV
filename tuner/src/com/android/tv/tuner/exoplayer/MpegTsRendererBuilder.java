@@ -83,6 +83,7 @@ public class MpegTsRendererBuilder implements RendererBuilder {
                 new MpegTsDefaultAudioTrackRenderer(
                         sampleSource,
                         MediaCodecSelector.DEFAULT,
+                        mpegTsPlayer.getAudioCapabilities(),
                         mpegTsPlayer.getMainHandler(),
                         mpegTsPlayer);
         Cea708TextTrackRenderer textRenderer = new Cea708TextTrackRenderer(sampleSource);

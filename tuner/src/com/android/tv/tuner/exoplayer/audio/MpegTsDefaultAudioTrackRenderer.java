@@ -16,6 +16,7 @@
 
 package com.android.tv.tuner.exoplayer.audio;
 
+import android.media.AudioFormat;
 import android.media.MediaCodec;
 import android.os.Build;
 import android.os.Handler;
@@ -31,6 +32,7 @@ import com.google.android.exoplayer.MediaFormatHolder;
 import com.google.android.exoplayer.SampleHolder;
 import com.google.android.exoplayer.SampleSource;
 import com.google.android.exoplayer.TrackRenderer;
+import com.google.android.exoplayer.audio.AudioCapabilities;
 import com.google.android.exoplayer.audio.AudioTrack;
 import com.google.android.exoplayer.util.Assertions;
 import com.google.android.exoplayer.util.MimeTypes;
@@ -98,6 +100,7 @@ public class MpegTsDefaultAudioTrackRenderer extends TrackRenderer implements Me
     private static final long ESTIMATED_TRACK_RENDERING_DELAY_US = 500000;
 
     private final MediaCodecSelector mSelector;
+    private final AudioCapabilities mAudioCapabilities;
 
     private final CodecCounters mCodecCounters;
     private final SampleSource.SampleSourceReader mSource;
@@ -137,8 +140,18 @@ public class MpegTsDefaultAudioTrackRenderer extends TrackRenderer implements Me
             MediaCodecSelector selector,
             Handler eventHandler,
             EventListener listener) {
+        this(source, selector, null, eventHandler, listener);
+    }
+
+    public MpegTsDefaultAudioTrackRenderer(
+            SampleSource source,
+            MediaCodecSelector selector,
+            AudioCapabilities audioCapabilities,
+            Handler eventHandler,
+            EventListener listener) {
         mSource = source.register();
         mSelector = selector;
+        mAudioCapabilities = audioCapabilities;
         mEventHandler = eventHandler;
         mEventListener = listener;
         mTrackIndex = -1;
@@ -149,6 +162,19 @@ public class MpegTsDefaultAudioTrackRenderer extends TrackRenderer implements Me
         mMonitor = new AudioTrackMonitor();
         mAudioClock = new AudioClock();
         mTracksIndex = new ArrayList<>();
+    }
+
+    private boolean supportsPassthrough(String mimeType) {
+        if (mAudioCapabilities == null || mimeType == null) {
+            return false;
+        }
+        if (MimeTypes.AUDIO_AC3.equalsIgnoreCase(mimeType)) {
+            return mAudioCapabilities.supportsEncoding(AudioFormat.ENCODING_AC3);
+        }
+        if (MimeTypes.AUDIO_E_AC3.equalsIgnoreCase(mimeType)) {
+            return mAudioCapabilities.supportsEncoding(AudioFormat.ENCODING_E_AC3);
+        }
+        return false;
     }
 
     @Override
@@ -384,7 +410,10 @@ public class MpegTsDefaultAudioTrackRenderer extends TrackRenderer implements Me
 
     private void onInputFormatChanged(MediaFormatHolder formatHolder) throws ExoPlaybackException {
         String mimeType = formatHolder.format.mimeType;
-        mUseFrameworkDecoder = MediaCodecAudioDecoder.supportMimeType(mSelector, mimeType);
+        mDecodingMime = mimeType;
+        mUseFrameworkDecoder =
+                !supportsPassthrough(mimeType)
+                        && MediaCodecAudioDecoder.supportMimeType(mSelector, mimeType);
         releaseDecoder();
         if (mUseFrameworkDecoder) {
             mAudioDecoder = new MediaCodecAudioDecoder(mSelector);
@@ -511,18 +540,21 @@ public class MpegTsDefaultAudioTrackRenderer extends TrackRenderer implements Me
                 {
                     if (mSampleHolder.size != mSampleSize
                             && mFormatConfigured
-                            && !mUseFrameworkDecoder) {
+                            && !mUseFrameworkDecoder
+                            && !supportsPassthrough(mDecodingMime)) {
                         onSampleSizeChanged(mSampleHolder.size);
                     }
                     mSampleHolder.data.flip();
                     if (!mUseFrameworkDecoder) {
                         if (MimeTypes.AUDIO_MPEG_L2.equalsIgnoreCase(mDecodingMime)) {
-                            mMonitor.addPts(
-                                    mSampleHolder.timeUs,
-                                    mOutputBuffer.position(),
-                                    mSampleHolder.data.get(MP2_HEADER_BITRATE_OFFSET)
-                                            & MP2_HEADER_BITRATE_MASK);
-                        } else {
+                            if (mSampleHolder.data.limit() > MP2_HEADER_BITRATE_OFFSET) {
+                                mMonitor.addPts(
+                                        mSampleHolder.timeUs,
+                                        mOutputBuffer.position(),
+                                        mSampleHolder.data.get(MP2_HEADER_BITRATE_OFFSET)
+                                                & MP2_HEADER_BITRATE_MASK);
+                            }
+                        } else if (mSampleHolder.data.limit() > AC3_HEADER_BITRATE_OFFSET) {
                             mMonitor.addPts(
                                     mSampleHolder.timeUs,
                                     mOutputBuffer.position(),
