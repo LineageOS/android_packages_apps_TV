@@ -18,6 +18,7 @@
 #define DVB_MANAGER_H_
 
 #include <jni.h>
+#include <stdint.h>
 #include <map>
 
 #include "mutex.h"
@@ -31,6 +32,8 @@ class DvbManager {
     static const int DVB_TUNE_STOP_DELAY_MS = 100 * 1000;
     static const int FE_POLL_TIMEOUT_MS = 100;
     static const int PAT_PID = 0;
+    static const int TS_PACKET_SIZE = 188;
+    static const uint8_t TS_SYNC_BYTE = 0x47;
     static const int DVB_API_VERSION_UNDEFINED = -1;
     static const int DVB_API_VERSION3 = 3;
     static const int DVB_API_VERSION5 = 5;
@@ -64,6 +67,8 @@ class DvbManager {
     int mPatFilterFd;
     int mDvbApiVersion;
     int mDeliverySystemTypes[8];
+    uint8_t mTsRemainder[TS_PACKET_SIZE];
+    int mTsRemainderSize;
     bool mFeHasLock;
     // Flag for pending tune request. Used for canceling the current tune operation.
     bool volatile mHasPendingTune;

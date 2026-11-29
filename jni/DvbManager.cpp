@@ -42,6 +42,7 @@ DvbManager::DvbManager(JNIEnv *env, jobject)
           mDvrFd(-1),
           mPatFilterFd(-1),
           mDvbApiVersion(DVB_API_VERSION_UNDEFINED),
+          mTsRemainderSize(0),
           mFeHasLock(false),
           mHasPendingTune(false) {
   jclass clazz = env->FindClass("com/android/tv/tuner/TunerHal");
@@ -451,6 +452,7 @@ void DvbManager::closeDvbDvr() {
         close(mDvrFd);
         mDvrFd = -1;
     }
+    mTsRemainderSize = 0;
 }
 
 void DvbManager::reset() {
@@ -477,6 +479,18 @@ int DvbManager::readTsStream(JNIEnv *env, jobject thiz,
 
     if (mDvrFd == -1) {
         openDvbDvr(env, thiz);
+        if (mDvrFd == -1) {
+            usleep(DVB_ERROR_RETRY_INTERVAL_MS);
+            return -1;
+        }
+    }
+
+    if (tsBufferSize < TS_PACKET_SIZE) {
+        return 0;
+    }
+
+    if (mTsRemainderSize > 0) {
+        memcpy(tsBuffer, mTsRemainder, mTsRemainderSize);
     }
 
     struct pollfd pollFd;
@@ -493,7 +507,54 @@ int DvbManager::readTsStream(JNIEnv *env, jobject thiz,
         usleep(DVB_ERROR_RETRY_INTERVAL_MS);
         return -1;
     }
-    return read(mDvrFd, tsBuffer, tsBufferSize);
+
+    ssize_t bytesRead = read(mDvrFd, tsBuffer + mTsRemainderSize,
+                             tsBufferSize - mTsRemainderSize);
+    if (bytesRead < 0) {
+        if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
+            return 0;
+        }
+        if (errno == EOVERFLOW) {
+            mTsRemainderSize = 0;
+            return 0;
+        }
+        ALOGD("Can't read DVR : %s", strerror(errno));
+        closeDvbDvr();
+        usleep(DVB_ERROR_RETRY_INTERVAL_MS);
+        return -1;
+    }
+    if (bytesRead == 0) {
+        return 0;
+    }
+
+    int total = mTsRemainderSize + static_cast<int>(bytesRead);
+    mTsRemainderSize = 0;
+
+    // Maintain 188-byte MPEG-TS packet alignment across DVR short reads
+    // (e.g., 4096-byte DMA flushes where 4096 % 188 == 148).
+    int syncOffset = 0;
+    while (syncOffset < total) {
+        if (tsBuffer[syncOffset] == TS_SYNC_BYTE &&
+            (syncOffset + TS_PACKET_SIZE >= total ||
+             tsBuffer[syncOffset + TS_PACKET_SIZE] == TS_SYNC_BYTE)) {
+            break;
+        }
+        syncOffset++;
+    }
+    if (syncOffset > 0) {
+        total -= syncOffset;
+        if (total > 0) {
+            memmove(tsBuffer, tsBuffer + syncOffset, total);
+        }
+    }
+
+    int alignedSize = (total / TS_PACKET_SIZE) * TS_PACKET_SIZE;
+    int remainder = total - alignedSize;
+    if (remainder > 0) {
+        memcpy(mTsRemainder, tsBuffer + alignedSize, remainder);
+        mTsRemainderSize = remainder;
+    }
+    return alignedSize;
 }
 
 void DvbManager::setHasPendingTune(bool hasPendingTune) {
