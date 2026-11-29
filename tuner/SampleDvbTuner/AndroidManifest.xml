@@ -19,9 +19,6 @@
      xmlns:tools="http://schemas.android.com/tools"
      package="com.android.tv.tuner.sample.dvb">
 
-    <uses-sdk android:minSdkVersion="23"
-         android:targetSdkVersion="29"/>
-
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.READ_CONTENT_RATING_SYSTEMS"/>

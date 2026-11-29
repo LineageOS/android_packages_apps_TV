@@ -23,12 +23,21 @@ android_app {
 
     srcs: ["src/**/*.java"],
 
+    optimize: {
+        enabled: false,
+    },
+
+    privileged: true,
+    product_specific: true,
+
     sdk_version: "system_current",
     min_sdk_version: "23", // M
 
     resource_dirs: [
         "res",
     ],
+
+    required: ["com.android.tv.tuner.sample.dvb.xml"],
 
     static_libs: [
         "live-tv-tuner",
@@ -48,6 +57,7 @@ android_app {
     ],
 
     jni_libs: ["libtunertvinput_jni"],
+    use_embedded_native_libs: true,
 
     aaptflags: [
         "--version-name",
@@ -62,4 +72,11 @@ android_app {
         "--extra-packages",
         "com.android.tv.common",
     ],
+}
+
+prebuilt_etc {
+    name: "com.android.tv.tuner.sample.dvb.xml",
+    sub_dir: "permissions",
+    src: "com.android.tv.tuner.sample.dvb.xml",
+    product_specific: true,
 }
