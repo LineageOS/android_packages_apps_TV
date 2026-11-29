@@ -20,6 +20,7 @@ import android.app.ApplicationErrorReport;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.media.tv.TvInputInfo;
+import android.text.TextUtils;
 import android.view.View;
 import android.widget.Toast;
 import com.android.tv.MainActivity;
@@ -28,6 +29,9 @@ import com.android.tv.TvApplication;
 import com.android.tv.TvSingletons;
 import com.android.tv.common.CommonPreferences;
 import com.android.tv.common.customization.CustomizationManager;
+import com.android.tv.common.feature.CommonFeatures;
+import com.android.tv.common.recording.RecordingStorageStatusManager;
+import com.android.tv.common.recording.RecordingStorageStatusManager.StorageVolumeInfo;
 import com.android.tv.common.util.PermissionUtils;
 import com.android.tv.dialog.PinDialogFragment;
 import com.android.tv.features.TvFeatures;
@@ -170,6 +174,19 @@ public class SettingsFragment extends SideFragment {
                         }
                     });
         }
+        if (CommonFeatures.DVR.isEnabled(getContext())) {
+            items.add(
+                    new SubMenuItem(
+                            getString(R.string.settings_dvr_storage),
+                            getRecordingStorageSummary(
+                                    singletons.getRecordingStorageStatusManager()),
+                            getMainActivity().getOverlayManager().getSideFragmentManager()) {
+                        @Override
+                        protected SideFragment getFragment() {
+                            return new DvrStorageFragment();
+                        }
+                    });
+        }
         items.add(
                 new ActionItem(getString(R.string.settings_send_feedback)) {
                     @Override
@@ -219,6 +236,22 @@ public class SettingsFragment extends SideFragment {
         version.setClickable(false);
         items.add(version);
         return items;
+    }
+
+    private String getRecordingStorageSummary(RecordingStorageStatusManager storageManager) {
+        String selectedId = CommonPreferences.getRecordingStorageId(getContext());
+        StorageVolumeInfo selectedVolume = storageManager.getSelectedStorageVolume();
+        if (TextUtils.isEmpty(selectedId)) {
+            if (selectedVolume != null) {
+                return getString(
+                        R.string.settings_dvr_storage_summary_auto, selectedVolume.getLabel());
+            }
+            return getString(R.string.settings_dvr_storage_auto);
+        }
+        if (selectedVolume != null) {
+            return selectedVolume.getLabel();
+        }
+        return getString(R.string.settings_dvr_storage_disconnected);
     }
 
     @Override

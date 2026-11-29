@@ -349,7 +349,8 @@ public class TunerRecordingSessionWorker
                     if (mSessionState != STATE_RECORDING) {
                         return true;
                     }
-                    if (!mRecordingStorageStatusManager.isStorageSufficient()) {
+                    if (!mRecordingStorageStatusManager.isStorageSufficientForDirectory(
+                            mStorageDir)) {
                         if (mRecorderRunning) {
                             stopRecorder();
                         }
@@ -439,6 +440,7 @@ public class TunerRecordingSessionWorker
             Log.w(TAG, "Failed to start recording. Not a recordable channel: " + mChannel);
             return false;
         }
+        mRecordingStorageStatusManager.refreshStorageStatus();
         if (!mRecordingStorageStatusManager.isStorageSufficient()) {
             mSession.onError(TvInputManager.RECORDING_ERROR_INSUFFICIENT_SPACE);
             Log.w(TAG, "Tuning failed due to insufficient storage.");
@@ -460,12 +462,12 @@ public class TunerRecordingSessionWorker
             Log.e(TAG, "Recording session status abnormal");
             return false;
         }
-        mStorageDir =
+        mRecordingStorageStatusManager.refreshStorageStatus();
+        File rootDir =
                 mRecordingStorageStatusManager.isStorageSufficient()
-                        ? new File(
-                                mRecordingStorageStatusManager.getRecordingRootDataDirectory(),
-                                getStorageKey())
+                        ? mRecordingStorageStatusManager.getRecordingRootDataDirectory()
                         : null;
+        mStorageDir = rootDir != null ? new File(rootDir, getStorageKey()) : null;
         if (mStorageDir == null) {
             mSession.onError(TvInputManager.RECORDING_ERROR_INSUFFICIENT_SPACE);
             Log.w(TAG, "Failed to start recording due to insufficient storage.");

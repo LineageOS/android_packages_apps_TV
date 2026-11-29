@@ -76,6 +76,11 @@
          android:description="@string/permdesc_customizeTvApp"
          android:label="@string/permlab_customizeTvApp"
          android:protectionLevel="signatureOrSystem"/>
+    <!-- Accesses common Live TV preferences shared with tuner inputs. -->
+    <permission android:name="com.android.tv.permission.ACCESS_COMMON_PREFERENCES"
+         android:description="@string/permdesc_accessCommonPreferences"
+         android:label="@string/permlab_accessCommonPreferences"
+         android:protectionLevel="signature|privileged"/>
 
     <application android:name="com.android.tv.app.LiveTvApplication"
          android:allowBackup="true"
@@ -89,7 +94,8 @@
 
         <provider android:name="com.android.tv.common.CommonPreferenceProvider"
              android:authorities="com.android.tv.common.preferences"
-             android:exported="false"
+             android:exported="true"
+             android:permission="com.android.tv.permission.ACCESS_COMMON_PREFERENCES"
              android:process="com.android.tv.common"/>
 
 

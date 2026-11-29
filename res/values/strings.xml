@@ -38,6 +38,12 @@
     <!-- Description of an application permission, listed so the user can choose
         whether they want to allow the application to do this. -->
     <string name="permdesc_customizeTvApp" translatable="false">Allows the app to customize <xliff:g id="app_name">Live TV</xliff:g> app</string>
+    <!-- Title of an application permission, listed so the user can choose
+        whether they want to allow the application to do this. -->
+    <string name="permlab_accessCommonPreferences" translatable="false">access shared preferences of <xliff:g id="app_name">Live TV</xliff:g> app</string>
+    <!-- Description of an application permission, listed so the user can choose
+        whether they want to allow the application to do this. -->
+    <string name="permdesc_accessCommonPreferences" translatable="false">Allows the app to access shared preferences of <xliff:g id="app_name">Live TV</xliff:g> app</string>
 
     <!-- Program information, mainly used for channel banner and program guide. -->
     <eat-comment />
@@ -355,6 +361,27 @@
     <!-- Description of "Timeshift" item. This explains what is 'Timeshift' to users. Also warns of
          the effect of enabling the option. -->
     <string name="settings_trickplay_description">Record while watching so you can pause or rewind live programs.\nWarning: This may decrease the life of the internal storage by the intensive use of the storage.</string>
+    <!-- Label of "Recording storage" setting item to choose where DVR recordings are stored.
+         [CHAR LIMIT=30] -->
+    <string name="settings_dvr_storage">Recording storage</string>
+    <!-- Label of automatic recording storage selection option. [CHAR LIMIT=30] -->
+    <string name="settings_dvr_storage_auto">Automatic</string>
+    <!-- Description of automatic recording storage selection when no drive is resolved. -->
+    <string name="settings_dvr_storage_auto_description">Prefer external USB storage when available</string>
+    <!-- Description of automatic recording storage selection showing currently resolved drive. -->
+    <string name="settings_dvr_storage_auto_current">Using <xliff:g id="volume" example="USB drive">%1$s</xliff:g> (<xliff:g id="free_space" example="57 GB">%2$s</xliff:g> free)</string>
+    <!-- Summary of automatic recording storage shown under Settings. -->
+    <string name="settings_dvr_storage_summary_auto">Automatic (<xliff:g id="volume" example="USB drive">%1$s</xliff:g>)</string>
+    <!-- Description of a recording storage volume showing free and total space. -->
+    <string name="settings_dvr_storage_volume_space"><xliff:g id="free_space" example="57 GB">%1$s</xliff:g> free / <xliff:g id="total_space" example="57 GB">%2$s</xliff:g></string>
+    <!-- Description of a recording storage volume whose total capacity is below DVR minimum. -->
+    <string name="settings_dvr_storage_volume_too_small"><xliff:g id="free_space" example="2 GB">%1$s</xliff:g> free / <xliff:g id="total_space" example="2 GB">%2$s</xliff:g> (Too small)</string>
+    <!-- Description of a recording storage volume whose free space is below DVR minimum. -->
+    <string name="settings_dvr_storage_volume_low_space"><xliff:g id="free_space" example="500 MB">%1$s</xliff:g> free / <xliff:g id="total_space" example="16 GB">%2$s</xliff:g> (Low space)</string>
+    <!-- Label shown when the user's selected recording drive is currently disconnected. -->
+    <string name="settings_dvr_storage_disconnected">Disconnected drive</string>
+    <!-- Description shown when the user's selected recording drive is currently disconnected. -->
+    <string name="settings_dvr_storage_disconnected_description">Selected storage (<xliff:g id="volume_id" example="6FAE-D25E">%1$s</xliff:g>) is not connected</string>
     <!-- Menu item to show licenses for open source code used in the app [CHAR LIMIT=35] -->
     <string name="settings_menu_licenses">Open source licenses</string>
     <!-- Menu item to send feedback [CHAR LIMIT=30] -->
@@ -830,7 +857,7 @@
     <!-- Dialog title which will be shown when the current storage is too small for DVR. -->
     <string name="dvr_error_small_sized_storage_title">More storage needed</string>
     <!-- Dialog description which will be shown when the current storage is too small for DVR. -->
-    <string name="dvr_error_small_sized_storage_description">You will be able to record programs. However there is not enough storage on your device to start recording. Please connect an external drive that is <xliff:g id="storage_size" example="10GB">%1$d</xliff:g>GB or larger and follow the steps to format it as device storage.</string>
+    <string name="dvr_error_small_sized_storage_description">You will be able to record programs. However there is not enough storage on the selected drive to start recording. Please connect an external drive that is <xliff:g id="storage_size" example="4GB">%1$d</xliff:g>GB or larger, or choose another recording storage location in Settings.</string>
     <!-- Dialog title which will be shown when there is no free space on the current storage for DVR. -->
     <string name="dvr_error_no_free_space_title">Not enough storage</string>
     <!-- Dialog description which will be shown when there is no free space on the current storage for DVR. -->

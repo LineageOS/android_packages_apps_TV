@@ -4,5 +4,6 @@
         <permission name="android.permission.DVB_DEVICE"/>
         <permission name="android.permission.READ_CONTENT_RATING_SYSTEMS"/>
         <permission name="com.android.providers.tv.permission.ACCESS_ALL_EPG_DATA"/>
+        <permission name="com.android.tv.permission.ACCESS_COMMON_PREFERENCES"/>
     </privapp-permissions>
 </permissions>

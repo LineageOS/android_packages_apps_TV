@@ -31,6 +31,7 @@ import com.android.tv.common.util.CommonUtils;
 import java.io.File;
 import java.io.IOException;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
@@ -114,7 +115,8 @@ public class TunerStorageCleanUpService extends JobService {
                         continue;
                     }
                     Uri dataUri = Uri.parse(dataUriString);
-                    if (!CommonUtils.isInBundledPackageSet(packageName)
+                    boolean isOwnPackage = mContext.getPackageName().equals(packageName);
+                    if ((!isOwnPackage && !CommonUtils.isInBundledPackageSet(packageName))
                             || dataUri == null
                             || dataUri.getPath() == null
                             || !ContentResolver.SCHEME_FILE.equals(dataUri.getScheme())) {
@@ -132,37 +134,39 @@ public class TunerStorageCleanUpService extends JobService {
 
         @Override
         protected JobParameters[] doInBackground(JobParameters... params) {
-            if (mDvrStorageStatusManager.getDvrStorageStatus()
-                    == RecordingStorageStatusManager.STORAGE_STATUS_MISSING) {
-                return params;
-            }
-            File dvrRecordingDir = mDvrStorageStatusManager.getRecordingRootDataDirectory();
-            if (dvrRecordingDir == null || !dvrRecordingDir.isDirectory()) {
+            List<File> dvrRecordingDirs =
+                    mDvrStorageStatusManager.getAllRecordingRootDataDirectories();
+            if (dvrRecordingDirs.isEmpty()) {
                 return params;
             }
             Set<String> recordedProgramDirs = getRecordedProgramsDirs();
             if (recordedProgramDirs == null) {
                 return params;
             }
-            File[] files = dvrRecordingDir.listFiles();
-            if (files == null || files.length == 0) {
-                return params;
-            }
-            for (File recordingDir : files) {
-                try {
-                    if (!recordedProgramDirs.contains(recordingDir.getCanonicalPath())) {
-                        long lastModified = recordingDir.lastModified();
-                        long now = System.currentTimeMillis();
-                        if (lastModified != 0 && lastModified < now - ELAPSED_MILLIS_TO_DELETE) {
-                            // To prevent current recordings from being deleted,
-                            // deletes recordings which was not modified for long enough time.
-                            if (!CommonUtils.deleteDirOrFile(recordingDir)) {
-                                Log.w(TAG, "Unable to delete recording data at " + recordingDir);
+            for (File dvrRecordingDir : dvrRecordingDirs) {
+                if (dvrRecordingDir == null || !dvrRecordingDir.isDirectory()) {
+                    continue;
+                }
+                File[] files = dvrRecordingDir.listFiles();
+                if (files == null || files.length == 0) {
+                    continue;
+                }
+                for (File recordingDir : files) {
+                    try {
+                        if (!recordedProgramDirs.contains(recordingDir.getCanonicalPath())) {
+                            long lastModified = recordingDir.lastModified();
+                            long now = System.currentTimeMillis();
+                            if (lastModified != 0 && lastModified < now - ELAPSED_MILLIS_TO_DELETE) {
+                                // To prevent current recordings from being deleted,
+                                // deletes recordings which was not modified for long enough time.
+                                if (!CommonUtils.deleteDirOrFile(recordingDir)) {
+                                    Log.w(TAG, "Unable to delete recording data at " + recordingDir);
+                                }
                             }
                         }
+                    } catch (IOException | SecurityException e) {
+                        // would not happen
                     }
-                } catch (IOException | SecurityException e) {
-                    // would not happen
                 }
             }
             return params;

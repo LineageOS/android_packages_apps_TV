@@ -19,14 +19,19 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ProviderInfo;
 import android.database.ContentObserver;
 import android.database.Cursor;
 import android.os.AsyncTask;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.Looper;
 import android.support.annotation.GuardedBy;
 import android.support.annotation.IntDef;
 import android.support.annotation.MainThread;
+import android.support.annotation.NonNull;
+import android.support.annotation.Nullable;
 import android.util.Log;
 import com.android.tv.common.CommonPreferenceProvider.Preferences;
 import com.android.tv.common.util.CommonUtils;
@@ -34,15 +39,21 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArraySet;
 
 /** A helper class for setting/getting common preferences across applications. */
 public class CommonPreferences {
     private static final String TAG = "CommonPreferences";
 
+    /** Value for {@link #getRecordingStorageId} indicating automatic storage selection. */
+    public static final String RECORDING_STORAGE_AUTO = "";
+
     private static final String PREFS_KEY_LAUNCH_SETUP = "launch_setup";
     private static final String PREFS_KEY_STORE_TS_STREAM = "store_ts_stream";
     private static final String PREFS_KEY_TRICKPLAY_SETTING = "trickplay_setting";
     private static final String PREFS_KEY_LAST_POSTAL_CODE = "last_postal_code";
+    private static final String PREFS_KEY_RECORDING_STORAGE_ID = "recording_storage_id";
 
     private static final Map<String, Class> sPref2TypeMapping = new HashMap<>();
 
@@ -51,6 +62,7 @@ public class CommonPreferences {
         sPref2TypeMapping.put(PREFS_KEY_STORE_TS_STREAM, boolean.class);
         sPref2TypeMapping.put(PREFS_KEY_LAUNCH_SETUP, boolean.class);
         sPref2TypeMapping.put(PREFS_KEY_LAST_POSTAL_CODE, String.class);
+        sPref2TypeMapping.put(PREFS_KEY_RECORDING_STORAGE_ID, String.class);
     }
 
     private static final String SHARED_PREFS_NAME =
@@ -75,6 +87,9 @@ public class CommonPreferences {
     private static LoadPreferencesTask sLoadPreferencesTask;
     private static ContentObserver sContentObserver;
     private static CommonPreferencesChangedListener sPreferencesChangedListener = null;
+    private static final Set<CommonPreferencesChangedListener> sPreferencesChangedListeners =
+            new CopyOnWriteArraySet<>();
+    private static Boolean sUseContentProvider;
 
     protected static boolean sInitialized;
 
@@ -93,7 +108,7 @@ public class CommonPreferences {
         if (useContentProvider(context)) {
             loadPreferences(context);
             sContentObserver =
-                    new ContentObserver(new Handler()) {
+                    new ContentObserver(new Handler(Looper.getMainLooper())) {
                         @Override
                         public void onChange(boolean selfChange) {
                             loadPreferences(context);
@@ -126,6 +141,32 @@ public class CommonPreferences {
         sPreferencesChangedListener = listener;
     }
 
+    /** Adds a listener for CommonPreferences change. */
+    public static void addCommonPreferencesChangedListener(
+            CommonPreferencesChangedListener listener) {
+        if (listener != null) {
+            sPreferencesChangedListeners.add(listener);
+        }
+    }
+
+    /** Removes a listener for CommonPreferences change. */
+    public static void removeCommonPreferencesChangedListener(
+            CommonPreferencesChangedListener listener) {
+        if (listener != null) {
+            sPreferencesChangedListeners.remove(listener);
+        }
+    }
+
+    private static void notifyPreferencesChanged() {
+        CommonPreferencesChangedListener primary = sPreferencesChangedListener;
+        if (primary != null) {
+            primary.onCommonPreferencesChanged();
+        }
+        for (CommonPreferencesChangedListener listener : sPreferencesChangedListeners) {
+            listener.onCommonPreferencesChanged();
+        }
+    }
+
     /**
      * Loads the preferences from database.
      *
@@ -142,9 +183,28 @@ public class CommonPreferences {
         sLoadPreferencesTask.execute();
     }
 
-    private static boolean useContentProvider(Context context) {
-        // If TIS is a part of LC, it should use ContentProvider to resolve multiple process access.
-        return CommonUtils.isPackagedWithLiveChannels(context);
+    private static synchronized boolean useContentProvider(Context context) {
+        if (CommonUtils.isPackagedWithLiveChannels(context)) {
+            return true;
+        }
+        if (sUseContentProvider == null) {
+            boolean available = false;
+            try {
+                ProviderInfo info =
+                        context.getPackageManager()
+                                .resolveContentProvider(CommonPreferenceProvider.AUTHORITY, 0);
+                if (info != null) {
+                    available =
+                            info.readPermission == null
+                                    || context.checkSelfPermission(info.readPermission)
+                                            == PackageManager.PERMISSION_GRANTED;
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "Failed to resolve CommonPreferenceProvider", e);
+            }
+            sUseContentProvider = available;
+        }
+        return sUseContentProvider;
     }
 
     public static synchronized boolean shouldShowSetupActivity(Context context) {
@@ -227,6 +287,73 @@ public class CommonPreferences {
                     .putString(PREFS_KEY_LAST_POSTAL_CODE, postalCode)
                     .apply();
         }
+    }
+
+    /**
+     * Returns the selected DVR recording storage volume ID, or {@link #RECORDING_STORAGE_AUTO} if
+     * automatic selection is configured.
+     */
+    @NonNull
+    public static String getRecordingStorageId(Context context) {
+        if (!useContentProvider(context)) {
+            String value =
+                    getSharedPreferences(context)
+                            .getString(PREFS_KEY_RECORDING_STORAGE_ID, RECORDING_STORAGE_AUTO);
+            return value != null ? value : RECORDING_STORAGE_AUTO;
+        }
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            String queried = queryStringPreference(context, PREFS_KEY_RECORDING_STORAGE_ID);
+            if (queried != null) {
+                synchronized (CommonPreferences.class) {
+                    sPreferenceValues.putString(PREFS_KEY_RECORDING_STORAGE_ID, queried);
+                }
+                return queried;
+            }
+        }
+        synchronized (CommonPreferences.class) {
+            String value =
+                    sPreferenceValues.getString(
+                            PREFS_KEY_RECORDING_STORAGE_ID, RECORDING_STORAGE_AUTO);
+            return value != null ? value : RECORDING_STORAGE_AUTO;
+        }
+    }
+
+    /**
+     * Sets the DVR recording storage volume ID, or {@link #RECORDING_STORAGE_AUTO} (or {@code
+     * null}) for automatic storage selection.
+     */
+    public static void setRecordingStorageId(Context context, @Nullable String storageId) {
+        String normalized = storageId != null ? storageId : RECORDING_STORAGE_AUTO;
+        if (useContentProvider(context)) {
+            setPreference(context, PREFS_KEY_RECORDING_STORAGE_ID, normalized);
+        } else {
+            getSharedPreferences(context)
+                    .edit()
+                    .putString(PREFS_KEY_RECORDING_STORAGE_ID, normalized)
+                    .apply();
+        }
+        notifyPreferencesChanged();
+    }
+
+    @Nullable
+    private static String queryStringPreference(Context context, String key) {
+        String[] projection = new String[] {Preferences.COLUMN_VALUE};
+        try (Cursor cursor =
+                context.getContentResolver()
+                        .query(
+                                Preferences.CONTENT_URI,
+                                projection,
+                                Preferences.COLUMN_KEY + " = ?",
+                                new String[] {key},
+                                null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                String value = cursor.getString(0);
+                return value != null ? value : "";
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Error querying preference " + key, e);
+        }
+        return null;
     }
 
     protected static SharedPreferences getSharedPreferences(Context context) {
@@ -325,9 +452,7 @@ public class CommonPreferences {
                     sPreferenceValues.putAll(bundle);
                 }
             }
-            if (sPreferencesChangedListener != null) {
-                sPreferencesChangedListener.onCommonPreferencesChanged();
-            }
+            notifyPreferencesChanged();
         }
     }
 }

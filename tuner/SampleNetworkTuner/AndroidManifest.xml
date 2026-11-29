@@ -19,6 +19,10 @@
      xmlns:tools="http://schemas.android.com/tools"
      package="com.android.tv.tuner.sample.network">
 
+    <queries>
+        <provider android:authorities="com.android.tv.common.preferences"/>
+    </queries>
+
     <uses-sdk android:minSdkVersion="23"
          android:targetSdkVersion="29"/>
 
@@ -33,6 +37,8 @@
     <uses-permission android:name="com.android.providers.tv.permission.WRITE_EPG_DATA"/>
     <!-- Permission to modify Recorded Program -->
     <uses-permission android:name="com.android.providers.tv.permission.ACCESS_ALL_EPG_DATA"/>
+    <!-- Permission to read shared Live TV preferences -->
+    <uses-permission android:name="com.android.tv.permission.ACCESS_COMMON_PREFERENCES"/>
 
     <!-- Permissions/feature for USB tuner -->
     <uses-permission android:name="android.permission.DVB_DEVICE"/>
