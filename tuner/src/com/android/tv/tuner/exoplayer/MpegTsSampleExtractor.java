@@ -228,6 +228,7 @@ public final class MpegTsSampleExtractor implements SampleExtractor {
                 {
                     if (mCea708TextTrackSelected
                             && track == mVideoTrackIndex
+                            && mCcParser != null
                             && sampleHolder.data != null) {
                         mCcParser.mayParseClosedCaption(sampleHolder.data, sampleHolder.timeUs);
                     }
