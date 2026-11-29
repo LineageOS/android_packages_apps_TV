@@ -126,27 +126,33 @@ public class TsParser {
 
         @Override
         protected void handleData(byte[] data, boolean startIndicator) {
-            int startPos = 0;
-            if (mPacket.length() == 0) {
-                if (startIndicator) {
-                    startPos = (data[0] & 0xff) + 1;
-                } else {
+            if (data.length == 0) {
+                return;
+            }
+            if (startIndicator) {
+                int pointer = data[0] & 0xff;
+                if (1 + pointer > data.length) {
+                    mPacket.setLength(0);
+                    return;
+                }
+                if (mPacket.length() > 0 && pointer > 0) {
+                    mPacket.append(data, 1, pointer);
+                    mSectionParser.parseSections(mPacket);
+                }
+                mPacket.setLength(0);
+                int startPos = 1 + pointer;
+                if (startPos < data.length) {
+                    mPacket.append(data, startPos, data.length - startPos);
+                    mSectionParser.parseSections(mPacket);
+                }
+            } else {
+                if (mPacket.length() == 0) {
                     // Don't know where the section starts yet. Wait until start indicator is on.
                     return;
                 }
-            } else {
-                if (startIndicator) {
-                    startPos = 1;
-                }
+                mPacket.append(data, 0, data.length);
+                mSectionParser.parseSections(mPacket);
             }
-
-            // When a broken packet is encountered, parsing will stop and return right away.
-            if (startPos >= data.length) {
-                mPacket.setLength(0);
-                return;
-            }
-            mPacket.append(data, startPos, data.length - startPos);
-            mSectionParser.parseSections(mPacket);
         }
 
         @Override

@@ -94,6 +94,9 @@ public class SectionParser {
     public static final int DVB_DESCRIPTOR_TAG_SHORT_EVENT = 0X4d;
     public static final int DVB_DESCRIPTOR_TAG_CONTENT = 0x54;
     public static final int DVB_DESCRIPTOR_TAG_PARENTAL_RATING = 0x55;
+    public static final int DVB_DESCRIPTOR_TAG_AC3 = 0x6a;
+    public static final int DVB_DESCRIPTOR_TAG_ENHANCED_AC3 = 0x7a;
+    private static final int STREAM_TYPE_PRIVATE_DATA = 0x06;
 
     private static final byte COMPRESSION_TYPE_NO_COMPRESSION = (byte) 0x00;
     private static final byte MODE_SELECTED_UNICODE_RANGE_1 = (byte) 0x00; // 0x0000 - 0x00ff
@@ -651,7 +654,7 @@ public class SectionParser {
         while (pos + 3 <= data.length()) {
             if ((data.byteAt(pos) & 0xff) == 0xff) {
                 // Clear stuffing bytes according to H222.0 section 2.4.4.
-                data.setLength(0);
+                pos = data.length();
                 break;
             }
             int sectionLength =
@@ -664,6 +667,18 @@ public class SectionParser {
             }
             parseSection(Arrays.copyOfRange(data.buffer(), pos, pos + sectionLength));
             pos += sectionLength;
+        }
+        if (pos < data.length() && (data.byteAt(pos) & 0xff) == 0xff) {
+            pos = data.length();
+        }
+        if (pos > 0) {
+            int remaining = data.length() - pos;
+            if (remaining > 0) {
+                System.arraycopy(data.buffer(), pos, data.buffer(), 0, remaining);
+                data.setLength(remaining);
+            } else {
+                data.setLength(0);
+            }
         }
         if (mListener != null) {
             for (int i = 0; i < mParsedEttItems.size(); ++i) {
@@ -768,8 +783,8 @@ public class SectionParser {
             Log.e(TAG, "Broken PMT.");
             return false;
         }
-        int pcrPid = (data[8] & 0x1f) << 8 | data[9];
-        int programInfoLen = (data[10] & 0x0f) << 8 | data[11];
+        int pcrPid = ((data[8] & 0x1f) << 8) | (data[9] & 0xff);
+        int programInfoLen = ((data[10] & 0x0f) << 8) | (data[11] & 0xff);
         int pos = 12;
         List<TsDescriptor> descriptors = parseDescriptors(data, pos, pos + programInfoLen);
         pos += programInfoLen;
@@ -778,16 +793,35 @@ public class SectionParser {
         }
         List<PmtItem> results = new ArrayList<>();
         for (; pos < data.length - 4; ) {
-            if (pos < 0) {
+            if (pos < 0 || pos + 5 > data.length - 4) {
                 Log.e(TAG, "Broken PMT.");
                 return false;
             }
             int streamType = data[pos] & 0xff;
             int esPid = (data[pos + 1] & 0x1f) << 8 | (data[pos + 2] & 0xff);
             int esInfoLen = (data[pos + 3] & 0xf) << 8 | (data[pos + 4] & 0xff);
-            if (data.length < pos + esInfoLen + 5) {
+            if (data.length - 4 < pos + esInfoLen + 5) {
                 Log.e(TAG, "Broken PMT.");
                 return false;
+            }
+            if (streamType == STREAM_TYPE_PRIVATE_DATA) {
+                int descPos = pos + 5;
+                int descLimit = pos + 5 + esInfoLen;
+                while (descPos + 1 < descLimit) {
+                    int tag = data[descPos] & 0xff;
+                    int len = data[descPos + 1] & 0xff;
+                    if (descPos + 2 + len > descLimit) {
+                        break;
+                    }
+                    if (tag == DVB_DESCRIPTOR_TAG_ENHANCED_AC3) {
+                        streamType = Channel.AudioStreamType.EAC3AUDIO_VALUE;
+                        break;
+                    } else if (tag == DVB_DESCRIPTOR_TAG_AC3) {
+                        streamType = Channel.AudioStreamType.A52AC3AUDIO_VALUE;
+                        break;
+                    }
+                    descPos += 2 + len;
+                }
             }
             descriptors = parseDescriptors(data, pos + 5, pos + 5 + esInfoLen);
             List<AtscAudioTrack> audioTracks = generateAudioTracks(descriptors);
@@ -1923,10 +1957,18 @@ public class SectionParser {
         pos++;
         int serviceProviderNameLength = data[pos] & 0xff;
         pos++;
+        if (pos + serviceProviderNameLength >= limit) {
+            Log.e(TAG, "Broken service descriptor.");
+            return null;
+        }
         String serviceProviderName = extractTextFromDvb(data, pos, serviceProviderNameLength);
         pos += serviceProviderNameLength;
         int serviceNameLength = data[pos] & 0xff;
         pos++;
+        if (pos + serviceNameLength > limit) {
+            Log.e(TAG, "Broken service descriptor.");
+            return null;
+        }
         String serviceName = extractTextFromDvb(data, pos, serviceNameLength);
         return new ServiceDescriptor(serviceType, serviceProviderName, serviceName);
     }
@@ -1941,19 +1983,19 @@ public class SectionParser {
         String language = new String(data, pos, 3);
         int eventNameLength = data[pos + 3] & 0xff;
         pos += 4;
-        if (pos + eventNameLength > limit) {
+        if (pos + eventNameLength >= limit) {
             Log.e(TAG, "Broken short event descriptor.");
             return null;
         }
-        String eventName = new String(data, pos, eventNameLength);
+        String eventName = extractTextFromDvb(data, pos, eventNameLength);
         pos += eventNameLength;
         int textLength = data[pos] & 0xff;
+        pos++;
         if (pos + textLength > limit) {
             Log.e(TAG, "Broken short event descriptor.");
             return null;
         }
-        pos++;
-        String text = new String(data, pos, textLength);
+        String text = extractTextFromDvb(data, pos, textLength);
         return new ShortEventDescriptor(language, eventName, text);
     }
 
@@ -2040,12 +2082,16 @@ public class SectionParser {
 
     private static String extractTextFromDvb(byte[] data, int pos, int length) {
         // For details of DVB character set selection, see DVB Document A038 Annex A.
-        if (data.length < pos + length) {
-            return null;
+        if (length <= 0 || data.length < pos + length) {
+            return "";
         }
         try {
+            int firstByte = data[pos] & 0xff;
+            if (firstByte >= 0x20) {
+                return new String(data, pos, length, "ISO-8859-1");
+            }
             String charsetPrefix = "ISO-8859-";
-            switch (data[0]) {
+            switch (firstByte) {
                 case 0x01:
                 case 0x02:
                 case 0x03:
@@ -2053,33 +2099,34 @@ public class SectionParser {
                 case 0x05:
                 case 0x06:
                 case 0x07:
+                case 0x08:
                 case 0x09:
                 case 0x0A:
                 case 0x0B:
-                    String charset = charsetPrefix + String.valueOf(data[0] & 0xff + 4);
-                    return new String(data, pos, length, charset);
+                    String charset = charsetPrefix + (firstByte + 4);
+                    return new String(data, pos + 1, length - 1, charset);
                 case 0x10:
                     if (length < 3) {
                         Log.e(TAG, "Broken DVB text");
-                        return null;
+                        return "";
                     }
                     int codeTable = data[pos + 2] & 0xff;
-                    if (data[pos + 1] == 0 && codeTable > 0 && codeTable < 15) {
+                    if (data[pos + 1] == 0 && codeTable > 0 && codeTable <= 15) {
                         return new String(
-                                data, pos, length, charsetPrefix + String.valueOf(codeTable));
-                    } else {
-                        return new String(data, pos, length, "ISO-8859-1");
+                                data, pos + 3, length - 3, charsetPrefix + codeTable);
                     }
+                    return new String(data, pos + 3, length - 3, "ISO-8859-1");
                 case 0x11:
                 case 0x14:
-                case 0x15:
-                    return new String(data, pos, length, "UTF-16BE");
+                    return new String(data, pos + 1, length - 1, "UTF-16BE");
                 case 0x12:
-                    return new String(data, pos, length, "EUC-KR");
+                    return new String(data, pos + 1, length - 1, "EUC-KR");
                 case 0x13:
-                    return new String(data, pos, length, "GB2312");
+                    return new String(data, pos + 1, length - 1, "GB2312");
+                case 0x15:
+                    return new String(data, pos + 1, length - 1, StandardCharsets.UTF_8);
                 default:
-                    return new String(data, pos, length, "ISO-8859-1");
+                    return new String(data, pos + 1, length - 1, "ISO-8859-1");
             }
         } catch (UnsupportedEncodingException e) {
             Log.e(TAG, "Unsupported text format.", e);
