@@ -668,6 +668,12 @@ public class TunerSessionWorker
     }
 
     @Override
+    public void onDvbEventDetected(
+            int transportStreamId, int serviceId, int frequency, List<EitItem> items) {
+        mChannelDataManager.notifyDvbEventDetected(transportStreamId, serviceId, frequency, items);
+    }
+
+    @Override
     public void onChannelScanDone() {
         // do nothing.
     }

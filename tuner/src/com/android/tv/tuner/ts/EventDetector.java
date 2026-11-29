@@ -56,6 +56,7 @@ public class EventDetector {
     private int mFrequency;
     private String mModulation;
     private int mProgramNumber = ALL_PROGRAM_NUMBERS;
+    private boolean mIsDvbSignal;
 
     private final TsParser.TsOutputListener mTsOutputListener =
             new TsParser.TsOutputListener() {
@@ -118,6 +119,44 @@ public class EventDetector {
                     if (tunerChannel != null && !mEventListeners.isEmpty()) {
                         for (EventListener eventListener : mEventListeners) {
                             eventListener.onEventDetected(tunerChannel, items);
+                        }
+                    }
+                }
+
+                @Override
+                public void onDvbEitItemParsed(
+                        int transportStreamId,
+                        int originalNetworkId,
+                        int serviceId,
+                        boolean isActual,
+                        List<PsipData.EitItem> items) {
+                    if (mEventListeners.isEmpty()) {
+                        return;
+                    }
+                    TunerChannel tunerChannel = isActual ? mChannelMap.get(serviceId) : null;
+                    if (DEBUG) {
+                        Log.d(
+                                TAG,
+                                "onDvbEitItemParsed tunerChannel:"
+                                        + tunerChannel
+                                        + " sid:"
+                                        + serviceId
+                                        + " tsid:"
+                                        + transportStreamId
+                                        + " actual:"
+                                        + isActual
+                                        + " items:"
+                                        + items.size());
+                    }
+                    if (tunerChannel != null) {
+                        for (EventListener eventListener : mEventListeners) {
+                            eventListener.onEventDetected(tunerChannel, items);
+                        }
+                    } else {
+                        int frequency = isActual ? mFrequency : TunerChannel.INVALID_FREQUENCY;
+                        for (EventListener eventListener : mEventListeners) {
+                            eventListener.onDvbEventDetected(
+                                    transportStreamId, serviceId, frequency, items);
                         }
                     }
                 }
@@ -240,6 +279,20 @@ public class EventDetector {
         void onEventDetected(TunerChannel channel, List<EitItem> items);
 
         /**
+         * Fired when DVB EIT program events arrived for a service that is not yet in the active
+         * channel map (such as EIT-other for another multiplex or a same-multiplex service whose
+         * PMT has not been received).
+         *
+         * @param transportStreamId the DVB transport_stream_id from the EIT section
+         * @param serviceId the DVB service_id (program number) from the EIT section
+         * @param frequency the tuned frequency in Hz for actual-TS EIT, or {@link
+         *     TunerChannel#INVALID_FREQUENCY} for other-TS EIT
+         * @param items the merged list of EIT items for this service
+         */
+        default void onDvbEventDetected(
+                int transportStreamId, int serviceId, int frequency, List<EitItem> items) {}
+
+        /**
          * Fired when information of all detectable ATSC TV channels in current frequency arrived.
          */
         void onChannelScanDone();
@@ -257,13 +310,18 @@ public class EventDetector {
     private void reset() {
         // TODO: Use TsParser.reset()
         int[] deliverySystemTypes = mTunerHal.getDeliverySystemTypes();
-        boolean isDvbSignal = false;
-        for (int i = 0; i < deliverySystemTypes.length; i++) {
-            if (Tuner.isDvbDeliverySystem(deliverySystemTypes[i])) {
-                isDvbSignal = true;
-                break;
+        boolean isDvbSignal =
+                mDeliverySystemType != null
+                        && Tuner.isDvbDeliverySystem(mDeliverySystemType.getNumber());
+        if (!isDvbSignal && deliverySystemTypes != null) {
+            for (int i = 0; i < deliverySystemTypes.length; i++) {
+                if (Tuner.isDvbDeliverySystem(deliverySystemTypes[i])) {
+                    isDvbSignal = true;
+                    break;
+                }
             }
         }
+        mIsDvbSignal = isDvbSignal;
         mTsParser =
                 new TsParser(
                         mTsOutputListener,
@@ -286,11 +344,11 @@ public class EventDetector {
      */
     public void startDetecting(DeliverySystemType deliverySystemType, int frequency,
                                String modulation, int programNumber) {
-        reset();
         mDeliverySystemType = deliverySystemType;
         mFrequency = frequency;
         mModulation = modulation;
         mProgramNumber = programNumber;
+        reset();
     }
 
     private void startListening(int pid) {
@@ -311,6 +369,10 @@ public class EventDetector {
     public void feedTSStream(byte[] data, int startOffset, int length) {
         if (mPidSet.isEmpty()) {
             startListening(TsParser.ATSC_SI_BASE_PID);
+            if (mIsDvbSignal) {
+                startListening(TsParser.DVB_SDT_PID);
+                startListening(TsParser.DVB_EIT_PID);
+            }
         }
         if (mTsParser != null) {
             mTsParser.feedTSData(data, startOffset, length);

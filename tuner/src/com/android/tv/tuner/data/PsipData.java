@@ -37,6 +37,8 @@ public class PsipData {
         private final int mTableId;
         private final int mTableIdExtension;
         private final int mSectionNumber;
+        private final int mTransportStreamId;
+        private final int mOriginalNetworkId;
         private final boolean mCurrentNextIndicator;
 
         public static PsipSection create(byte[] data) {
@@ -47,17 +49,33 @@ public class PsipData {
             int tableIdExtension = (data[3] & 0xff) << 8 | (data[4] & 0xff);
             int sectionNumber = data[6] & 0xff;
             boolean currentNextIndicator = (data[5] & 0x01) != 0;
-            return new PsipSection(tableId, tableIdExtension, sectionNumber, currentNextIndicator);
+            int transportStreamId = 0;
+            int originalNetworkId = 0;
+            if (tableId >= 0x4e && tableId <= 0x6f && data.length >= 12) {
+                transportStreamId = ((data[8] & 0xff) << 8) | (data[9] & 0xff);
+                originalNetworkId = ((data[10] & 0xff) << 8) | (data[11] & 0xff);
+            }
+            return new PsipSection(
+                    tableId,
+                    tableIdExtension,
+                    sectionNumber,
+                    transportStreamId,
+                    originalNetworkId,
+                    currentNextIndicator);
         }
 
         private PsipSection(
                 int tableId,
                 int tableIdExtension,
                 int sectionNumber,
+                int transportStreamId,
+                int originalNetworkId,
                 boolean currentNextIndicator) {
             mTableId = tableId;
             mTableIdExtension = tableIdExtension;
             mSectionNumber = sectionNumber;
+            mTransportStreamId = transportStreamId;
+            mOriginalNetworkId = originalNetworkId;
             mCurrentNextIndicator = currentNextIndicator;
         }
 
@@ -86,6 +104,8 @@ public class PsipData {
             result = 31 * result + mTableId;
             result = 31 * result + mTableIdExtension;
             result = 31 * result + mSectionNumber;
+            result = 31 * result + mTransportStreamId;
+            result = 31 * result + mOriginalNetworkId;
             return result;
         }
 
@@ -95,7 +115,9 @@ public class PsipData {
                 PsipSection another = (PsipSection) obj;
                 return mTableId == another.getTableId()
                         && mTableIdExtension == another.getTableIdExtension()
-                        && mSectionNumber == another.getSectionNumber();
+                        && mSectionNumber == another.getSectionNumber()
+                        && mTransportStreamId == another.mTransportStreamId
+                        && mOriginalNetworkId == another.mOriginalNetworkId;
             }
             return false;
         }
@@ -236,6 +258,7 @@ public class PsipData {
         private final int mServiceType;
         private final int mServiceId;
         private final int mOriginalNetWorkId;
+        private final int mTransportStreamId;
 
         public SdtItem(
                 String serviceName,
@@ -243,11 +266,22 @@ public class PsipData {
                 int serviceType,
                 int serviceId,
                 int originalNetWorkId) {
+            this(serviceName, serviceProviderName, serviceType, serviceId, originalNetWorkId, 0);
+        }
+
+        public SdtItem(
+                String serviceName,
+                String serviceProviderName,
+                int serviceType,
+                int serviceId,
+                int originalNetWorkId,
+                int transportStreamId) {
             mServiceName = serviceName;
             mServiceProviderName = serviceProviderName;
             mServiceType = serviceType;
             mServiceId = serviceId;
             mOriginalNetWorkId = originalNetWorkId;
+            mTransportStreamId = transportStreamId;
         }
 
         public String getServiceName() {
@@ -270,12 +304,20 @@ public class PsipData {
             return mOriginalNetWorkId;
         }
 
+        public int getTransportStreamId() {
+            return mTransportStreamId;
+        }
+
         @Override
         public String toString() {
             return String.format(
                     "ServiceName: %s ServiceProviderName:%s ServiceType:%d "
-                            + "OriginalNetworkId:%d",
-                    mServiceName, mServiceProviderName, mServiceType, mOriginalNetWorkId);
+                            + "OriginalNetworkId:%d TransportStreamId:%d",
+                    mServiceName,
+                    mServiceProviderName,
+                    mServiceType,
+                    mOriginalNetWorkId,
+                    mTransportStreamId);
         }
     }
 
@@ -588,8 +630,16 @@ public class PsipData {
             mText = text;
         }
 
+        public String getLanguage() {
+            return mLanguage;
+        }
+
         public String getEventName() {
             return mEventName;
+        }
+
+        public String getText() {
+            return mText;
         }
 
         @Override
@@ -602,6 +652,56 @@ public class PsipData {
             return String.format(
                     "ShortEvent Descriptor, language:%s, event name: %s, " + "text:%s",
                     mLanguage, mEventName, mText);
+        }
+    }
+
+    public static class ExtendedEventDescriptor extends TsDescriptor {
+        private final int mDescriptorNumber;
+        private final int mLastDescriptorNumber;
+        private final String mLanguage;
+        private final byte[] mTextBytes;
+
+        public ExtendedEventDescriptor(
+                int descriptorNumber,
+                int lastDescriptorNumber,
+                String language,
+                byte[] textBytes) {
+            mDescriptorNumber = descriptorNumber;
+            mLastDescriptorNumber = lastDescriptorNumber;
+            mLanguage = language;
+            mTextBytes = textBytes;
+        }
+
+        public int getDescriptorNumber() {
+            return mDescriptorNumber;
+        }
+
+        public int getLastDescriptorNumber() {
+            return mLastDescriptorNumber;
+        }
+
+        public String getLanguage() {
+            return mLanguage;
+        }
+
+        public byte[] getTextBytes() {
+            return mTextBytes;
+        }
+
+        @Override
+        public int getTag() {
+            return SectionParser.DVB_DESCRIPTOR_TAG_EXTENDED_EVENT;
+        }
+
+        @Override
+        public String toString() {
+            return String.format(
+                    Locale.US,
+                    "ExtendedEvent Descriptor, number: %d/%d, language: %s, textBytes: %d",
+                    mDescriptorNumber,
+                    mLastDescriptorNumber,
+                    mLanguage,
+                    mTextBytes != null ? mTextBytes.length : 0);
         }
     }
 

@@ -29,11 +29,13 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Message;
 import android.os.RemoteException;
+import android.os.SystemClock;
 import android.support.annotation.NonNull;
 import android.support.annotation.Nullable;
 import android.text.format.DateUtils;
 import android.util.Log;
 import com.android.tv.common.util.PermissionUtils;
+import com.android.tv.tuner.data.Channel.DeliverySystemType;
 import com.android.tv.tuner.data.PsipData.EitItem;
 import com.android.tv.tuner.data.TunerChannel;
 import com.android.tv.tuner.prefs.TunerPreferences;
@@ -80,9 +82,13 @@ public class ChannelDataManager implements Handler.Callback {
     private static final int MSG_REQUEST_PROGRAMS = 4;
     private static final int MSG_CLEAR_CHANNELS = 6;
     private static final int MSG_CHECK_VERSION = 7;
+    private static final int MSG_HANDLE_DVB_EVENTS = 8;
+    private static final int MSG_FLUSH_PENDING_EVENTS = 9;
 
     // Throttle the batch operations to avoid TransactionTooLargeException.
     private static final int BATCH_OPERATION_COUNT = 100;
+    // Coalesce bursty per-section EIT updates for the same channel to avoid thrashing TvProvider.
+    private static final long EVENT_COALESCE_INTERVAL_MS = 1000;
     // At most 16 days of program information is delivered through an EIT,
     // according to the Chapter 6.4 of ATSC Recommended Practice A/69.
     private static final long PROGRAM_QUERY_DURATION = TimeUnit.DAYS.toMillis(16);
@@ -105,6 +111,9 @@ public class ChannelDataManager implements Handler.Callback {
     private final Handler mHandler;
     private final ConcurrentHashMap<Long, TunerChannel> mTunerChannelMap;
     private final ConcurrentSkipListMap<TunerChannel, Long> mTunerChannelIdMap;
+    private final ConcurrentHashMap<Long, ChannelEvent> mPendingChannelEvents;
+    private final ConcurrentHashMap<Long, Long> mLastEventWriteTimeMs;
+    private volatile boolean mChannelMapLoaded;
     private final Uri mChannelsUri;
 
     // Used for scanning
@@ -151,6 +160,8 @@ public class ChannelDataManager implements Handler.Callback {
         mChannelsUri = TvContract.buildChannelsUriForInput(mInputId);
         mTunerChannelMap = new ConcurrentHashMap<>();
         mTunerChannelIdMap = new ConcurrentSkipListMap<>();
+        mPendingChannelEvents = new ConcurrentHashMap<>();
+        mLastEventWriteTimeMs = new ConcurrentHashMap<>();
         mHandlerThread = new HandlerThread("TvInputServiceBackgroundThread");
         mHandlerThread.start();
         mHandler = new Handler(mHandlerThread.getLooper(), this);
@@ -191,11 +202,17 @@ public class ChannelDataManager implements Handler.Callback {
     }
 
     public void release() {
+        mPendingChannelEvents.clear();
+        mLastEventWriteTimeMs.clear();
         mHandler.removeCallbacksAndMessages(null);
         releaseSafely();
     }
 
     public void releaseSafely() {
+        if (!mPendingChannelEvents.isEmpty()) {
+            mHandler.removeMessages(MSG_FLUSH_PENDING_EVENTS);
+            mHandler.obtainMessage(MSG_FLUSH_PENDING_EVENTS, 1, 0).sendToTarget();
+        }
         mHandlerThread.quitSafely();
         mListener = null;
         mChannelHandlingDoneListener = null;
@@ -244,6 +261,14 @@ public class ChannelDataManager implements Handler.Callback {
         mHandler.obtainMessage(MSG_HANDLE_EVENTS, new ChannelEvent(channel, items)).sendToTarget();
     }
 
+    public void notifyDvbEventDetected(
+            int transportStreamId, int serviceId, int frequency, List<EitItem> items) {
+        mHandler.obtainMessage(
+                        MSG_HANDLE_DVB_EVENTS,
+                        new DvbChannelEvent(transportStreamId, serviceId, frequency, items))
+                .sendToTarget();
+    }
+
     public void notifyChannelDetected(TunerChannel channel, boolean channelArrivedAtFirstTime) {
         if (mIsScanning.get()) {
             // During scanning, channels should be handle first to improve scan time.
@@ -260,6 +285,7 @@ public class ChannelDataManager implements Handler.Callback {
      * obsolete channels after scanning and initializes the variables used for scanning.
      */
     public void notifyScanStarted() {
+        mChannelMapLoaded = false;
         mScannedChannels.clear();
         mPreviousScannedChannels.clear();
         try (Cursor cursor =
@@ -321,6 +347,8 @@ public class ChannelDataManager implements Handler.Callback {
      * Removes all callbacks and messages in handler to avoid previous messages from last channel.
      */
     public void removeAllCallbacksAndMessages() {
+        mPendingChannelEvents.clear();
+        mLastEventWriteTimeMs.clear();
         mHandler.removeCallbacksAndMessages(null);
     }
 
@@ -330,7 +358,23 @@ public class ChannelDataManager implements Handler.Callback {
             case MSG_HANDLE_EVENTS:
                 {
                     ChannelEvent event = (ChannelEvent) msg.obj;
-                    handleEvents(event.channel, event.eitItems);
+                    handleChannelEvent(event.channel, event.eitItems);
+                    return true;
+                }
+            case MSG_HANDLE_DVB_EVENTS:
+                {
+                    DvbChannelEvent event = (DvbChannelEvent) msg.obj;
+                    TunerChannel channel =
+                            findDvbChannel(
+                                    event.transportStreamId, event.serviceId, event.frequency);
+                    if (channel != null && channel.getChannelId() > 0) {
+                        enqueueOrHandleEvents(channel, channel.getChannelId(), event.eitItems);
+                    }
+                    return true;
+                }
+            case MSG_FLUSH_PENDING_EVENTS:
+                {
+                    flushPendingEvents(msg.arg1 != 0);
                     return true;
                 }
             case MSG_HANDLE_CHANNEL:
@@ -388,11 +432,62 @@ public class ChannelDataManager implements Handler.Callback {
     }
 
     // Private methods
-    private void handleEvents(TunerChannel channel, List<EitItem> items) {
+    private void handleChannelEvent(TunerChannel channel, List<EitItem> items) {
         long channelId = getChannelId(channel);
+        if (channelId <= 0 && isDvbChannel(channel)) {
+            TunerChannel matched =
+                    findDvbChannel(
+                            channel.getTsid(), channel.getProgramNumber(), channel.getFrequency());
+            if (matched != null && matched.getChannelId() > 0) {
+                channel = matched;
+                channelId = matched.getChannelId();
+            }
+        }
         if (channelId <= 0) {
             return;
         }
+        enqueueOrHandleEvents(channel, channelId, items);
+    }
+
+    private void enqueueOrHandleEvents(TunerChannel channel, long channelId, List<EitItem> items) {
+        long now = SystemClock.elapsedRealtime();
+        Long lastWrite = mLastEventWriteTimeMs.get(channelId);
+        if (!mIsScanning.get() && lastWrite != null && (now - lastWrite) < EVENT_COALESCE_INTERVAL_MS) {
+            mPendingChannelEvents.put(channelId, new ChannelEvent(channel, items));
+            if (!mHandler.hasMessages(MSG_FLUSH_PENDING_EVENTS)) {
+                long delay = Math.max(1L, EVENT_COALESCE_INTERVAL_MS - (now - lastWrite));
+                mHandler.sendEmptyMessageDelayed(MSG_FLUSH_PENDING_EVENTS, delay);
+            }
+            return;
+        }
+        mPendingChannelEvents.remove(channelId);
+        mLastEventWriteTimeMs.put(channelId, now);
+        handleEvents(channel, channelId, items);
+    }
+
+    private void flushPendingEvents(boolean force) {
+        long now = SystemClock.elapsedRealtime();
+        long minRemainingDelay = Long.MAX_VALUE;
+        for (Long channelId : new ArrayList<>(mPendingChannelEvents.keySet())) {
+            Long lastWrite = mLastEventWriteTimeMs.get(channelId);
+            long elapsed = lastWrite != null ? now - lastWrite : EVENT_COALESCE_INTERVAL_MS;
+            if (!force && elapsed < EVENT_COALESCE_INTERVAL_MS) {
+                minRemainingDelay = Math.min(minRemainingDelay, EVENT_COALESCE_INTERVAL_MS - elapsed);
+                continue;
+            }
+            ChannelEvent pending = mPendingChannelEvents.remove(channelId);
+            if (pending != null) {
+                mLastEventWriteTimeMs.put(channelId, now);
+                handleEvents(pending.channel, channelId, pending.eitItems);
+            }
+        }
+        if (!force && minRemainingDelay != Long.MAX_VALUE && !mPendingChannelEvents.isEmpty()) {
+            mHandler.removeMessages(MSG_FLUSH_PENDING_EVENTS);
+            mHandler.sendEmptyMessageDelayed(MSG_FLUSH_PENDING_EVENTS, Math.max(1L, minRemainingDelay));
+        }
+    }
+
+    private void handleEvents(TunerChannel channel, long channelId, List<EitItem> items) {
         channel.setChannelId(channelId);
 
         // Schedule the audio and caption tracks of the current program and the programs being
@@ -517,8 +612,7 @@ public class ChannelDataManager implements Handler.Callback {
                 for (EitItem item : newEitItemMap.values()) {
                     long newItemStartTime = item.getStartTimeUtcMillis();
                     long newItemEndTime = item.getEndTimeUtcMillis();
-                    if ((startTime >= newItemStartTime && startTime < newItemEndTime)
-                            || (endTime > newItemStartTime && endTime <= newItemEndTime)) {
+                    if (startTime < newItemEndTime && endTime > newItemStartTime) {
                         ops.add(
                                 ContentProviderOperation.newDelete(
                                                 TvContract.buildProgramUri(
@@ -570,6 +664,8 @@ public class ChannelDataManager implements Handler.Callback {
                             TvContract.Programs.COLUMN_END_TIME_UTC_MILLIS,
                             item.getEndTimeUtcMillis())
                     .withValue(TvContract.Programs.COLUMN_CONTENT_RATING, item.getContentRating())
+                    .withValue(TvContract.Programs.COLUMN_BROADCAST_GENRE, item.getBroadcastGenre())
+                    .withValue(TvContract.Programs.COLUMN_CANONICAL_GENRE, item.getCanonicalGenre())
                     .withValue(TvContract.Programs.COLUMN_AUDIO_LANGUAGE, item.getAudioLanguage())
                     .withValue(TvContract.Programs.COLUMN_SHORT_DESCRIPTION, item.getDescription())
                     .withValue(TvContract.Programs.COLUMN_VERSION_NUMBER, item.getEventId());
@@ -578,6 +674,9 @@ public class ChannelDataManager implements Handler.Callback {
     }
 
     private void applyBatch(String channelName, ArrayList<ContentProviderOperation> operations) {
+        if (operations.isEmpty()) {
+            return;
+        }
         try {
             mContext.getContentResolver().applyBatch(TvContract.AUTHORITY, operations);
         } catch (RemoteException | OperationApplicationException e) {
@@ -653,6 +752,9 @@ public class ChannelDataManager implements Handler.Callback {
     }
 
     private void clearChannels() {
+        mChannelMapLoaded = false;
+        mTunerChannelMap.clear();
+        mTunerChannelIdMap.clear();
         int count = mContext.getContentResolver().delete(mChannelsUri, null, null);
         if (count > 0) {
             // We have just deleted obsolete data. Now tell the user that they need
@@ -797,6 +899,61 @@ public class ChannelDataManager implements Handler.Callback {
             mTunerChannelMap.put(channel.getChannelId(), channel);
             mTunerChannelIdMap.put(channel, channel.getChannelId());
         }
+        mChannelMapLoaded = true;
+    }
+
+    private static boolean isDvbChannel(TunerChannel channel) {
+        DeliverySystemType type = channel.getDeliverySystemType();
+        return type == DeliverySystemType.DELIVERY_SYSTEM_DVBT
+                || type == DeliverySystemType.DELIVERY_SYSTEM_DVBT2
+                || type == DeliverySystemType.DELIVERY_SYSTEM_DVBC
+                || type == DeliverySystemType.DELIVERY_SYSTEM_DVBS
+                || type == DeliverySystemType.DELIVERY_SYSTEM_DVBS2;
+    }
+
+    @Nullable
+    private TunerChannel findDvbChannel(int transportStreamId, int serviceId, int frequency) {
+        if (!mChannelMapLoaded) {
+            buildChannelMap();
+        }
+        if (frequency != TunerChannel.INVALID_FREQUENCY) {
+            for (TunerChannel channel : mTunerChannelMap.values()) {
+                if (isDvbChannel(channel)
+                        && channel.getFrequency() == frequency
+                        && channel.getProgramNumber() == serviceId) {
+                    return channel;
+                }
+            }
+            return null;
+        }
+        if (transportStreamId > 0) {
+            TunerChannel matched = null;
+            int matches = 0;
+            for (TunerChannel channel : mTunerChannelMap.values()) {
+                if (isDvbChannel(channel)
+                        && channel.getTsid() == transportStreamId
+                        && channel.getProgramNumber() == serviceId) {
+                    matched = channel;
+                    matches++;
+                }
+            }
+            if (matches == 1) {
+                return matched;
+            }
+        }
+        // Fallback for channels scanned before transport_stream_id was stored: match only if a
+        // single DVB channel owns this service_id so we never assign EPG to the wrong channel.
+        TunerChannel uniqueMatch = null;
+        int matches = 0;
+        for (TunerChannel channel : mTunerChannelMap.values()) {
+            if (isDvbChannel(channel)
+                    && channel.getProgramNumber() == serviceId
+                    && (channel.getTsid() == 0 || channel.getTsid() == transportStreamId)) {
+                uniqueMatch = channel;
+                matches++;
+            }
+        }
+        return matches == 1 ? uniqueMatch : null;
     }
 
     private static class ChannelEvent {
@@ -805,6 +962,21 @@ public class ChannelDataManager implements Handler.Callback {
 
         public ChannelEvent(TunerChannel channel, List<EitItem> eitItems) {
             this.channel = channel;
+            this.eitItems = eitItems;
+        }
+    }
+
+    private static class DvbChannelEvent {
+        public final int transportStreamId;
+        public final int serviceId;
+        public final int frequency;
+        public final List<EitItem> eitItems;
+
+        public DvbChannelEvent(
+                int transportStreamId, int serviceId, int frequency, List<EitItem> eitItems) {
+            this.transportStreamId = transportStreamId;
+            this.serviceId = serviceId;
+            this.frequency = frequency;
             this.eitItems = eitItems;
         }
     }

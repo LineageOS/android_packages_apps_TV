@@ -180,11 +180,13 @@ public class TunerChannel implements Comparable<TunerChannel>, PsipData.TvTracks
             PsipData.SdtItem channel,
             List<PsiData.PmtItem> pmtItems) {
         String shortName = "";
+        int tsid = 0;
         Channel.AtscServiceType serviceType =
                 Channel.AtscServiceType.SERVICE_TYPE_ATSC_DIGITAL_TELEVISION;
         if (channel != null) {
             shortName = channel.getServiceName();
             programNumber = channel.getServiceId();
+            tsid = channel.getTransportStreamId();
             Channel.AtscServiceType chanServiceType =
                     Channel.AtscServiceType.forNumber(channel.getServiceType());
             if (chanServiceType != null) {
@@ -194,6 +196,7 @@ public class TunerChannel implements Comparable<TunerChannel>, PsipData.TvTracks
         TunerChannelProto tunerChannelProto =
                 TunerChannelProto.newBuilder()
                         .setShortName(shortName)
+                        .setTsid(tsid)
                         .setProgramNumber(programNumber)
                         .setServiceType(serviceType)
                         .build();

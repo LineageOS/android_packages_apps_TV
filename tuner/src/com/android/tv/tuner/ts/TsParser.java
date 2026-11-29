@@ -16,6 +16,7 @@
 
 package com.android.tv.tuner.ts;
 
+import android.text.TextUtils;
 import android.util.Log;
 import android.util.SparseArray;
 import android.util.SparseBooleanArray;
@@ -67,6 +68,9 @@ public class TsParser {
     private final Map<Integer, SdtItem> mProgramNumberToSdtItemMap = new HashMap<>();
     private final Map<EventSourceEntry, List<EitItem>> mEitMap = new HashMap<>();
     private final Map<EventSourceEntry, List<EttItem>> mETTMap = new HashMap<>();
+    private final Map<DvbServiceKey, SparseArray<List<EitItem>>> mDvbEitSectionsMap =
+            new HashMap<>();
+    private final Map<Integer, DvbServiceKey> mActualServiceIdToDvbKeyMap = new HashMap<>();
     private final TreeSet<Integer> mEITPids = new TreeSet<>();
     private final TreeSet<Integer> mETTPids = new TreeSet<>();
     private final SparseBooleanArray mProgramNumberHandledStatus = new SparseBooleanArray();
@@ -87,6 +91,13 @@ public class TsParser {
         void onVctItemParsed(VctItem channel, List<PmtItem> pmtItems);
 
         void onEitItemParsed(VctItem channel, List<EitItem> items);
+
+        void onDvbEitItemParsed(
+                int transportStreamId,
+                int originalNetworkId,
+                int serviceId,
+                boolean isActual,
+                List<EitItem> items);
 
         void onEttPidDetected(int pid);
 
@@ -290,6 +301,41 @@ public class TsParser {
                     }
 
                     @Override
+                    public void onDvbEitParsed(
+                            int tableId,
+                            int serviceId,
+                            int transportStreamId,
+                            int originalNetworkId,
+                            int sectionNumber,
+                            int lastSectionNumber,
+                            int segmentLastSectionNumber,
+                            List<EitItem> items) {
+                        if (DEBUG) {
+                            Log.d(
+                                    TAG,
+                                    String.format(
+                                            "onDvbEitParsed table=0x%x sid=%d tsid=%d onid=%d "
+                                                    + "sec=%d/%d items=%d",
+                                            tableId,
+                                            serviceId,
+                                            transportStreamId,
+                                            originalNetworkId,
+                                            sectionNumber,
+                                            lastSectionNumber,
+                                            items.size()));
+                        }
+                        handleDvbEvents(
+                                tableId,
+                                serviceId,
+                                transportStreamId,
+                                originalNetworkId,
+                                sectionNumber,
+                                lastSectionNumber,
+                                segmentLastSectionNumber,
+                                items);
+                    }
+
+                    @Override
                     public void onEttParsed(int sourceId, List<EttItem> descriptions) {
                         if (DEBUG) {
                             Log.d(
@@ -370,6 +416,38 @@ public class TsParser {
         }
     }
 
+    private static class DvbServiceKey {
+        public final int transportStreamId;
+        public final int originalNetworkId;
+        public final int serviceId;
+
+        public DvbServiceKey(int transportStreamId, int originalNetworkId, int serviceId) {
+            this.transportStreamId = transportStreamId;
+            this.originalNetworkId = originalNetworkId;
+            this.serviceId = serviceId;
+        }
+
+        @Override
+        public int hashCode() {
+            int result = 17;
+            result = 31 * result + transportStreamId;
+            result = 31 * result + originalNetworkId;
+            result = 31 * result + serviceId;
+            return result;
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            if (obj instanceof DvbServiceKey) {
+                DvbServiceKey another = (DvbServiceKey) obj;
+                return transportStreamId == another.transportStreamId
+                        && originalNetworkId == another.originalNetworkId
+                        && serviceId == another.serviceId;
+            }
+            return false;
+        }
+    }
+
     private void handleVctItem(VctItem channel, List<PmtItem> pmtItems) {
         if (DEBUG) {
             Log.d(TAG, "handleVctItem " + channel);
@@ -406,6 +484,131 @@ public class TsParser {
         if (mListener != null) {
             mListener.onSdtItemParsed(channel, pmtItems);
         }
+        DvbServiceKey dvbKey = mActualServiceIdToDvbKeyMap.get(channel.getServiceId());
+        if (dvbKey != null && mListener != null) {
+            SparseArray<List<EitItem>> sections = mDvbEitSectionsMap.get(dvbKey);
+            if (sections != null) {
+                List<EitItem> mergedItems = buildMergedDvbEitItems(sections);
+                if (!mergedItems.isEmpty()) {
+                    mListener.onDvbEitItemParsed(
+                            dvbKey.transportStreamId,
+                            dvbKey.originalNetworkId,
+                            dvbKey.serviceId,
+                            true,
+                            mergedItems);
+                }
+            }
+        }
+    }
+
+    private void handleDvbEvents(
+            int tableId,
+            int serviceId,
+            int transportStreamId,
+            int originalNetworkId,
+            int sectionNumber,
+            int lastSectionNumber,
+            int segmentLastSectionNumber,
+            List<EitItem> items) {
+        boolean isActual = tableId == 0x4e || (tableId >= 0x50 && tableId <= 0x5f);
+        DvbServiceKey key = new DvbServiceKey(transportStreamId, originalNetworkId, serviceId);
+        SparseArray<List<EitItem>> sections = mDvbEitSectionsMap.get(key);
+        if (sections == null) {
+            sections = new SparseArray<>();
+            mDvbEitSectionsMap.put(key, sections);
+        }
+        sections.put((tableId << 8) | sectionNumber, items);
+
+        // Prune sections that no longer exist in the table or current 8-section segment.
+        int segmentStart = sectionNumber & ~0x7;
+        int segmentEnd = segmentStart + 7;
+        for (int i = sections.size() - 1; i >= 0; --i) {
+            int sectionKey = sections.keyAt(i);
+            int storedTableId = (sectionKey >> 8) & 0xff;
+            int storedSectionNumber = sectionKey & 0xff;
+            if (storedTableId == tableId) {
+                if (storedSectionNumber > lastSectionNumber
+                        || (tableId >= 0x50
+                                && storedSectionNumber >= segmentStart
+                                && storedSectionNumber <= segmentEnd
+                                && storedSectionNumber > segmentLastSectionNumber)) {
+                    sections.removeAt(i);
+                }
+            }
+        }
+        if (isActual) {
+            mActualServiceIdToDvbKeyMap.put(serviceId, key);
+        }
+
+        List<EitItem> mergedItems = buildMergedDvbEitItems(sections);
+        if (!mergedItems.isEmpty() && mListener != null) {
+            mListener.onDvbEitItemParsed(
+                    transportStreamId, originalNetworkId, serviceId, isActual, mergedItems);
+        }
+    }
+
+    private static List<EitItem> buildMergedDvbEitItems(SparseArray<List<EitItem>> sections) {
+        Map<Integer, EitItem> itemMap = new HashMap<>();
+        // First add schedule events (0x50..0x6f).
+        for (int i = 0; i < sections.size(); ++i) {
+            int tableId = (sections.keyAt(i) >> 8) & 0xff;
+            if (tableId >= 0x50) {
+                List<EitItem> sectionItems = sections.valueAt(i);
+                if (sectionItems != null) {
+                    for (EitItem item : sectionItems) {
+                        itemMap.put(item.getEventId(), item);
+                    }
+                }
+            }
+        }
+        // Overlay present/following events (0x4e/0x4f) so live timing/titles take precedence
+        // while preserving any richer schedule metadata omitted by P/F sections.
+        for (int i = 0; i < sections.size(); ++i) {
+            int tableId = (sections.keyAt(i) >> 8) & 0xff;
+            if (tableId == 0x4e || tableId == 0x4f) {
+                List<EitItem> sectionItems = sections.valueAt(i);
+                if (sectionItems != null) {
+                    for (EitItem pfItem : sectionItems) {
+                        EitItem schedItem = itemMap.get(pfItem.getEventId());
+                        if (schedItem != null) {
+                            String description =
+                                    !TextUtils.isEmpty(pfItem.getDescription())
+                                            ? pfItem.getDescription()
+                                            : schedItem.getDescription();
+                            String contentRating =
+                                    !TextUtils.isEmpty(pfItem.getContentRating())
+                                            ? pfItem.getContentRating()
+                                            : schedItem.getContentRating();
+                            String broadcastGenre =
+                                    !TextUtils.isEmpty(pfItem.getBroadcastGenre())
+                                            ? pfItem.getBroadcastGenre()
+                                            : schedItem.getBroadcastGenre();
+                            String canonicalGenre =
+                                    !TextUtils.isEmpty(pfItem.getCanonicalGenre())
+                                            ? pfItem.getCanonicalGenre()
+                                            : schedItem.getCanonicalGenre();
+                            itemMap.put(
+                                    pfItem.getEventId(),
+                                    new EitItem(
+                                            pfItem.getProgramId(),
+                                            pfItem.getEventId(),
+                                            pfItem.getTitleText(),
+                                            pfItem.getStartTime(),
+                                            pfItem.getLengthInSecond(),
+                                            contentRating,
+                                            pfItem.getAudioTracks(),
+                                            pfItem.getCaptionTracks(),
+                                            broadcastGenre,
+                                            canonicalGenre,
+                                            description));
+                        } else {
+                            itemMap.put(pfItem.getEventId(), pfItem);
+                        }
+                    }
+                }
+            }
+        }
+        return new ArrayList<>(itemMap.values());
     }
 
     private void handleEvents(int sourceId) {
@@ -458,6 +661,7 @@ public class TsParser {
         mIsDvbSignal = isDvbSignal;
         if (isDvbSignal) {
             startListening(DVB_EIT_PID);
+            mEITPids.add(DVB_EIT_PID);
             startListening(DVB_SDT_PID);
         }
         mListener = listener;

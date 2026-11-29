@@ -164,6 +164,22 @@ public class FileSourceEventDetector {
                 }
 
                 @Override
+                public void onDvbEitItemParsed(
+                        int transportStreamId,
+                        int originalNetworkId,
+                        int serviceId,
+                        boolean isActual,
+                        List<EitItem> items) {
+                    if (!isActual || mEventListener == null) {
+                        return;
+                    }
+                    TunerChannel tunerChannel = mChannelMap.get(serviceId);
+                    if (tunerChannel != null) {
+                        mEventListener.onEventDetected(tunerChannel, items);
+                    }
+                }
+
+                @Override
                 public void onEttPidDetected(int pid) {
                     startListening(pid);
                 }

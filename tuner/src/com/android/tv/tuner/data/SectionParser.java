@@ -34,6 +34,7 @@ import com.android.tv.tuner.data.PsipData.ContentAdvisoryDescriptor;
 import com.android.tv.tuner.data.PsipData.EitItem;
 import com.android.tv.tuner.data.PsipData.EttItem;
 import com.android.tv.tuner.data.PsipData.ExtendedChannelNameDescriptor;
+import com.android.tv.tuner.data.PsipData.ExtendedEventDescriptor;
 import com.android.tv.tuner.data.PsipData.GenreDescriptor;
 import com.android.tv.tuner.data.PsipData.Iso639LanguageDescriptor;
 import com.android.tv.tuner.data.PsipData.MgtItem;
@@ -55,10 +56,14 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Calendar;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.MissingResourceException;
 import java.util.Set;
 
 /** Parses ATSC PSIP sections. */
@@ -76,10 +81,15 @@ public class SectionParser {
 
     // Table id for DVB
     private static final byte TABLE_ID_SDT = (byte) 0x42;
-    private static final byte TABLE_ID_DVB_ACTUAL_P_F_EIT = (byte) 0x4e;
-    private static final byte TABLE_ID_DVB_OTHER_P_F_EIT = (byte) 0x4f;
-    private static final byte TABLE_ID_DVB_ACTUAL_SCHEDULE_EIT = (byte) 0x50;
-    private static final byte TABLE_ID_DVB_OTHER_SCHEDULE_EIT = (byte) 0x60;
+    private static final int TABLE_ID_DVB_ACTUAL_P_F_EIT = 0x4e;
+    private static final int TABLE_ID_DVB_OTHER_P_F_EIT = 0x4f;
+    private static final int TABLE_ID_DVB_ACTUAL_SCHEDULE_EIT_START = 0x50;
+    private static final int TABLE_ID_DVB_ACTUAL_SCHEDULE_EIT_END = 0x5f;
+    private static final int TABLE_ID_DVB_OTHER_SCHEDULE_EIT_START = 0x60;
+    private static final int TABLE_ID_DVB_OTHER_SCHEDULE_EIT_END = 0x6f;
+
+    // Modified Julian Date for 1970-01-01 00:00:00 UTC.
+    private static final long MJD_UNIX_EPOCH = 40587L;
 
     // For details of the structure for the tags of descriptors, see ATSC A/65 Table 6.25.
     public static final int DESCRIPTOR_TAG_ISO639LANGUAGE = 0x0a;
@@ -91,7 +101,8 @@ public class SectionParser {
 
     // For details of the structure for the tags of DVB descriptors, see DVB Document A038 Table 12.
     public static final int DVB_DESCRIPTOR_TAG_SERVICE = 0x48;
-    public static final int DVB_DESCRIPTOR_TAG_SHORT_EVENT = 0X4d;
+    public static final int DVB_DESCRIPTOR_TAG_SHORT_EVENT = 0x4d;
+    public static final int DVB_DESCRIPTOR_TAG_EXTENDED_EVENT = 0x4e;
     public static final int DVB_DESCRIPTOR_TAG_CONTENT = 0x54;
     public static final int DVB_DESCRIPTOR_TAG_PARENTAL_RATING = 0x55;
     public static final int DVB_DESCRIPTOR_TAG_AC3 = 0x6a;
@@ -114,6 +125,9 @@ public class SectionParser {
     private static final String RATING_REGION_RATING_SYSTEM_US_TV = "US_TV";
     private static final String RATING_REGION_RATING_SYSTEM_US_MV = "US_MV";
     private static final String RATING_REGION_RATING_SYSTEM_KR_TV = "KR_TV";
+    private static final String RATING_REGION_RATING_SYSTEM_DVB = "DVB";
+    private static final String RATING_REGION_RATING_SYSTEM_FR_DVB = "FR_DVB";
+    private static final String RATING_REGION_RATING_SYSTEM_ES_DVB = "ES_DVB";
 
     private static final String[] RATING_REGION_TABLE_US_TV = {
         "US_TV_Y", "US_TV_Y7", "US_TV_G", "US_TV_PG", "US_TV_14", "US_TV_MA"
@@ -638,6 +652,16 @@ public class SectionParser {
 
         void onEitParsed(int sourceId, List<EitItem> items);
 
+        void onDvbEitParsed(
+                int tableId,
+                int serviceId,
+                int transportStreamId,
+                int originalNetworkId,
+                int sectionNumber,
+                int lastSectionNumber,
+                int segmentLastSectionNumber,
+                List<EitItem> items);
+
         void onEttParsed(int sourceId, List<EttItem> descriptions);
 
         void onSdtParsed(List<SdtItem> items);
@@ -717,35 +741,41 @@ public class SectionParser {
             return;
         }
         boolean result = false;
-        switch (data[0]) {
-            case TABLE_ID_PAT:
-                result = parsePAT(data);
-                break;
-            case TABLE_ID_PMT:
-                result = parsePMT(data);
-                break;
-            case TABLE_ID_MGT:
-                result = parseMGT(data);
-                break;
-            case TABLE_ID_TVCT:
-            case TABLE_ID_CVCT:
-                result = parseVCT(data);
-                break;
-            case TABLE_ID_EIT:
-                result = parseEIT(data);
-                break;
-            case TABLE_ID_ETT:
-                result = parseETT(data);
-                break;
-            case TABLE_ID_SDT:
-                result = parseSDT(data);
-                break;
-            case TABLE_ID_DVB_ACTUAL_P_F_EIT:
-            case TABLE_ID_DVB_ACTUAL_SCHEDULE_EIT:
-                result = parseDVBEIT(data);
-                break;
-            default:
-                break;
+        int tableId = data[0] & 0xff;
+        if (tableId == TABLE_ID_DVB_ACTUAL_P_F_EIT
+                || tableId == TABLE_ID_DVB_OTHER_P_F_EIT
+                || (tableId >= TABLE_ID_DVB_ACTUAL_SCHEDULE_EIT_START
+                        && tableId <= TABLE_ID_DVB_ACTUAL_SCHEDULE_EIT_END)
+                || (tableId >= TABLE_ID_DVB_OTHER_SCHEDULE_EIT_START
+                        && tableId <= TABLE_ID_DVB_OTHER_SCHEDULE_EIT_END)) {
+            result = parseDVBEIT(data);
+        } else {
+            switch (data[0]) {
+                case TABLE_ID_PAT:
+                    result = parsePAT(data);
+                    break;
+                case TABLE_ID_PMT:
+                    result = parsePMT(data);
+                    break;
+                case TABLE_ID_MGT:
+                    result = parseMGT(data);
+                    break;
+                case TABLE_ID_TVCT:
+                case TABLE_ID_CVCT:
+                    result = parseVCT(data);
+                    break;
+                case TABLE_ID_EIT:
+                    result = parseEIT(data);
+                    break;
+                case TABLE_ID_ETT:
+                    result = parseETT(data);
+                    break;
+                case TABLE_ID_SDT:
+                    result = parseSDT(data);
+                    break;
+                default:
+                    break;
+            }
         }
         if (result) {
             mSectionVersionMap.put(section, versionNumber);
@@ -1140,7 +1170,8 @@ public class SectionParser {
                                 serviceProviderName,
                                 serviceType,
                                 serviceId,
-                                originalNetworkId));
+                                originalNetworkId,
+                                transportStreamId));
             }
             pos += descriptorsLength;
         }
@@ -1150,8 +1181,17 @@ public class SectionParser {
         return true;
     }
 
+    private static int decodeBcd(byte b) {
+        int hi = (b & 0xf0) >> 4;
+        int lo = b & 0x0f;
+        if (hi > 9 || lo > 9) {
+            return -1;
+        }
+        return hi * 10 + lo;
+    }
+
     private boolean parseDVBEIT(byte[] data) {
-        // For details of the structure for DVB ETT, see DVB Document A038 Table 7.
+        // For details of the structure for DVB EIT, see ETSI EN 300 468 Table 7.
         if (DEBUG) {
             Log.d(TAG, "DVB EIT is discovered.");
         }
@@ -1159,65 +1199,80 @@ public class SectionParser {
             Log.e(TAG, "Broken DVB EIT.");
             return false;
         }
-        int sectionLength = ((data[1] & 0x0f) << 8) | (data[2] & 0xff);
-        int sourceId = ((data[3] & 0xff) << 8) | (data[4] & 0xff);
+        int tableId = data[0] & 0xff;
+        int serviceId = ((data[3] & 0xff) << 8) | (data[4] & 0xff);
+        int sectionNumber = data[6] & 0xff;
+        int lastSectionNumber = data[7] & 0xff;
         int transportStreamId = ((data[8] & 0xff) << 8) | (data[9] & 0xff);
         int originalNetworkId = ((data[10] & 0xff) << 8) | (data[11] & 0xff);
+        int segmentLastSectionNumber = data[12] & 0xff;
 
         int pos = 14;
+        int endPos = data.length - 4; // Exclude trailing 4-byte CRC_32.
         List<EitItem> results = new ArrayList<>();
-        while (pos + 12 < data.length) {
-            int eventId = ((data[pos] & 0xff) << 8) + (data[pos + 1] & 0xff);
-            float modifiedJulianDate = ((data[pos + 2] & 0xff) << 8) | (data[pos + 3] & 0xff);
-            int startYear = (int) ((modifiedJulianDate - 15078.2f) / 365.25f);
-            int mjdMonth =
-                    (int)
-                            ((modifiedJulianDate - 14956.1f - (int) (startYear * 365.25f))
-                                    / 30.6001f);
-            int startDay =
-                    (int) modifiedJulianDate
-                            - 14956
-                            - (int) (startYear * 365.25f)
-                            - (int) (mjdMonth * 30.6001f);
-            int startMonth = mjdMonth - 1;
-            if (mjdMonth == 14 || mjdMonth == 15) {
-                startYear += 1;
-                startMonth -= 12;
+        while (pos + 12 <= endPos) {
+            int entryPos = pos;
+            int eventId = ((data[entryPos] & 0xff) << 8) | (data[entryPos + 1] & 0xff);
+            if (eventId == 0) {
+                // ChannelDataManager treats eventId 0 as external EPG; remap DVB event_id 0
+                // outside the 16-bit broadcast range so it does not collide with valid IDs.
+                eventId = 0x10000;
             }
-            int startHour = ((data[pos + 4] & 0xf0) >> 4) * 10 + (data[pos + 4] & 0x0f);
-            int startMinute = ((data[pos + 5] & 0xf0) >> 4) * 10 + (data[pos + 5] & 0x0f);
-            int startSecond = ((data[pos + 6] & 0xf0) >> 4) * 10 + (data[pos + 6] & 0x0f);
-            Calendar calendar = Calendar.getInstance();
-            startYear += 1900;
-            calendar.set(startYear, startMonth, startDay, startHour, startMinute, startSecond);
-            long startTime =
-                    ConvertUtils.convertUnixEpochToGPSTime(calendar.getTimeInMillis() / 1000);
-            int durationInSecond =
-                    (((data[pos + 7] & 0xf0) >> 4) * 10 + (data[pos + 7] & 0x0f)) * 3600
-                            + (((data[pos + 8] & 0xf0) >> 4) * 10 + (data[pos + 8] & 0x0f)) * 60
-                            + (((data[pos + 9] & 0xf0) >> 4) * 10 + (data[pos + 9] & 0x0f));
-            int descriptorsLength = ((data[pos + 10] & 0x0f) << 8) | (data[pos + 10 + 1] & 0xff);
-            int descriptorsPos = pos + 10 + 2;
-            if (data.length < descriptorsPos + descriptorsLength) {
-                Log.e(TAG, "Broken EIT.");
+            int descriptorsLength =
+                    ((data[entryPos + 10] & 0x0f) << 8) | (data[entryPos + 11] & 0xff);
+            int descriptorsPos = entryPos + 12;
+            if (endPos < descriptorsPos + descriptorsLength) {
+                Log.e(TAG, "Broken DVB EIT.");
                 return false;
             }
+            pos = descriptorsPos + descriptorsLength;
+
+            int mjd = ((data[entryPos + 2] & 0xff) << 8) | (data[entryPos + 3] & 0xff);
+            int startHour = decodeBcd(data[entryPos + 4]);
+            int startMinute = decodeBcd(data[entryPos + 5]);
+            int startSecond = decodeBcd(data[entryPos + 6]);
+            int durationHour = decodeBcd(data[entryPos + 7]);
+            int durationMinute = decodeBcd(data[entryPos + 8]);
+            int durationSecond = decodeBcd(data[entryPos + 9]);
+            if (mjd == 0xffff
+                    || mjd < MJD_UNIX_EPOCH
+                    || startHour < 0
+                    || startHour >= 24
+                    || startMinute < 0
+                    || startMinute >= 60
+                    || startSecond < 0
+                    || startSecond >= 60
+                    || durationHour < 0
+                    || durationMinute < 0
+                    || durationMinute >= 60
+                    || durationSecond < 0
+                    || durationSecond >= 60) {
+                // Skip events with undefined or malformed UTC start time or duration.
+                continue;
+            }
+            int durationInSecond = durationHour * 3600 + durationMinute * 60 + durationSecond;
+            if (durationInSecond <= 0) {
+                continue;
+            }
+            long startTimeUtcSeconds =
+                    ((long) mjd - MJD_UNIX_EPOCH) * 86400L
+                            + startHour * 3600L
+                            + startMinute * 60L
+                            + startSecond;
+            long startTime = ConvertUtils.convertUnixEpochToGPSTime(startTimeUtcSeconds);
+
             List<TsDescriptor> descriptors =
                     parseDescriptors(data, descriptorsPos, descriptorsPos + descriptorsLength);
             if (DEBUG) {
                 Log.d(TAG, String.format("DVB EIT descriptors size: %d", descriptors.size()));
             }
-            // TODO: Add logic to generating content rating for dvb. See DVB document 6.2.28 for
-            // details. Content rating here will be null
             String contentRating = generateContentRating(descriptors);
-            // TODO: Add logic for generating genre for dvb. See DVB document 6.2.9 for details.
-            // Genre here will be null here.
             String broadcastGenre = generateBroadcastGenre(descriptors);
             String canonicalGenre = generateCanonicalGenre(descriptors);
             String titleText = generateShortEventName(descriptors);
+            String description = generateEventDescription(descriptors);
             List<AtscAudioTrack> audioTracks = generateAudioTracks(descriptors);
             List<AtscCaptionTrack> captionTracks = generateCaptionTracks(descriptors);
-            pos += 12 + descriptorsLength;
             results.add(
                     new EitItem(
                             EitItem.INVALID_PROGRAM_ID,
@@ -1230,10 +1285,18 @@ public class SectionParser {
                             captionTracks,
                             broadcastGenre,
                             canonicalGenre,
-                            null));
+                            description));
         }
         if (mListener != null) {
-            mListener.onEitParsed(sourceId, results);
+            mListener.onDvbEitParsed(
+                    tableId,
+                    serviceId,
+                    transportStreamId,
+                    originalNetworkId,
+                    sectionNumber,
+                    lastSectionNumber,
+                    segmentLastSectionNumber,
+                    results);
         }
         return true;
     }
@@ -1346,7 +1409,38 @@ public class SectionParser {
                 contentRatings.add(contentRating);
             }
         }
+        for (TsDescriptor descriptor : descriptors) {
+            if (!(descriptor instanceof ParentalRatingDescriptor)) {
+                continue;
+            }
+            ParentalRatingDescriptor parentalRatingDescriptor =
+                    (ParentalRatingDescriptor) descriptor;
+            for (Map.Entry<String, Integer> entry :
+                    parentalRatingDescriptor.getRatings().entrySet()) {
+                int age = entry.getValue();
+                if (age < 4 || age > 18) {
+                    continue;
+                }
+                String ratingSystem = getDvbRatingSystem(entry.getKey());
+                contentRatings.add(
+                        TvContentRating.createRating(
+                                        RATING_DOMAIN, ratingSystem, ratingSystem + "_" + age)
+                                .flattenToString());
+            }
+        }
         return TextUtils.join(",", contentRatings);
+    }
+
+    private static String getDvbRatingSystem(String countryCode) {
+        if (countryCode != null) {
+            String upper = countryCode.toUpperCase(Locale.US);
+            if ("FRA".equals(upper)) {
+                return RATING_REGION_RATING_SYSTEM_FR_DVB;
+            } else if ("ESP".equals(upper)) {
+                return RATING_REGION_RATING_SYSTEM_ES_DVB;
+            }
+        }
+        return RATING_REGION_RATING_SYSTEM_DVB;
     }
 
     /**
@@ -1508,7 +1602,10 @@ public class SectionParser {
         for (TsDescriptor descriptor : descriptors) {
             if (descriptor instanceof GenreDescriptor) {
                 GenreDescriptor genreDescriptor = (GenreDescriptor) descriptor;
-                return TextUtils.join(",", genreDescriptor.getBroadcastGenres());
+                String[] genres = genreDescriptor.getBroadcastGenres();
+                if (genres != null && genres.length > 0) {
+                    return TextUtils.join(",", genres);
+                }
             }
         }
         return null;
@@ -1518,7 +1615,10 @@ public class SectionParser {
         for (TsDescriptor descriptor : descriptors) {
             if (descriptor instanceof GenreDescriptor) {
                 GenreDescriptor genreDescriptor = (GenreDescriptor) descriptor;
-                return Genres.encode(genreDescriptor.getCanonicalGenres());
+                String[] genres = genreDescriptor.getCanonicalGenres();
+                if (genres != null && genres.length > 0) {
+                    return Genres.encode(genres);
+                }
             }
         }
         return null;
@@ -1536,14 +1636,128 @@ public class SectionParser {
         return serviceDescriptors;
     }
 
-    private static String generateShortEventName(List<TsDescriptor> descriptors) {
+    private static String normalizeIso639Language(String language) {
+        if (language == null) {
+            return "";
+        }
+        String lower = language.toLowerCase(Locale.US);
+        String mapped = ISO_LANGUAGE_CODE_MAP.get(lower);
+        return mapped != null ? mapped : lower;
+    }
+
+    private static String getDefaultIso3Language() {
+        try {
+            return normalizeIso639Language(Locale.getDefault().getISO3Language());
+        } catch (MissingResourceException e) {
+            return "";
+        }
+    }
+
+    @Nullable
+    private static ShortEventDescriptor selectShortEventDescriptor(List<TsDescriptor> descriptors) {
+        String preferredLang = getDefaultIso3Language();
+        ShortEventDescriptor fallback = null;
         for (TsDescriptor descriptor : descriptors) {
             if (descriptor instanceof ShortEventDescriptor) {
-                ShortEventDescriptor shortEventDescriptor = (ShortEventDescriptor) descriptor;
-                return shortEventDescriptor.getEventName();
+                ShortEventDescriptor shortEvent = (ShortEventDescriptor) descriptor;
+                if (fallback == null) {
+                    fallback = shortEvent;
+                }
+                if (!preferredLang.isEmpty()
+                        && preferredLang.equals(
+                                normalizeIso639Language(shortEvent.getLanguage()))) {
+                    return shortEvent;
+                }
             }
         }
-        return "";
+        return fallback;
+    }
+
+    private static String generateShortEventName(List<TsDescriptor> descriptors) {
+        ShortEventDescriptor selected = selectShortEventDescriptor(descriptors);
+        return selected != null && selected.getEventName() != null ? selected.getEventName() : "";
+    }
+
+    @Nullable
+    private static String generateEventDescription(List<TsDescriptor> descriptors) {
+        ShortEventDescriptor shortEvent = selectShortEventDescriptor(descriptors);
+        String shortText =
+                shortEvent != null && shortEvent.getText() != null
+                        ? shortEvent.getText().trim()
+                        : "";
+        String targetLang =
+                shortEvent != null && !TextUtils.isEmpty(shortEvent.getLanguage())
+                        ? normalizeIso639Language(shortEvent.getLanguage())
+                        : getDefaultIso3Language();
+
+        List<ExtendedEventDescriptor> matchedExtended = new ArrayList<>();
+        List<ExtendedEventDescriptor> fallbackExtended = new ArrayList<>();
+        String fallbackLang = null;
+        for (TsDescriptor descriptor : descriptors) {
+            if (descriptor instanceof ExtendedEventDescriptor) {
+                ExtendedEventDescriptor ext = (ExtendedEventDescriptor) descriptor;
+                String extLang = normalizeIso639Language(ext.getLanguage());
+                if (fallbackLang == null) {
+                    fallbackLang = extLang;
+                }
+                if (extLang.equals(fallbackLang)) {
+                    fallbackExtended.add(ext);
+                }
+                if (!targetLang.isEmpty() && targetLang.equals(extLang)) {
+                    matchedExtended.add(ext);
+                }
+            }
+        }
+        List<ExtendedEventDescriptor> selectedExtended =
+                !matchedExtended.isEmpty() ? matchedExtended : fallbackExtended;
+        String extendedText = decodeExtendedEventText(selectedExtended).trim();
+
+        if (!shortText.isEmpty() && !extendedText.isEmpty()) {
+            if (extendedText.startsWith(shortText)) {
+                return extendedText;
+            }
+            return shortText + "\n" + extendedText;
+        }
+        if (!extendedText.isEmpty()) {
+            return extendedText;
+        }
+        if (!shortText.isEmpty()) {
+            return shortText;
+        }
+        return null;
+    }
+
+    private static String decodeExtendedEventText(List<ExtendedEventDescriptor> descriptors) {
+        if (descriptors.isEmpty()) {
+            return "";
+        }
+        Collections.sort(
+                descriptors,
+                new Comparator<ExtendedEventDescriptor>() {
+                    @Override
+                    public int compare(ExtendedEventDescriptor a, ExtendedEventDescriptor b) {
+                        return Integer.compare(a.getDescriptorNumber(), b.getDescriptorNumber());
+                    }
+                });
+        StringBuilder result = new StringBuilder();
+        ByteArrayBuffer chunk = new ByteArrayBuffer(256);
+        for (ExtendedEventDescriptor ext : descriptors) {
+            byte[] textBytes = ext.getTextBytes();
+            if (textBytes == null || textBytes.length == 0) {
+                continue;
+            }
+            int firstByte = textBytes[0] & 0xff;
+            if (firstByte < 0x20 && chunk.length() > 0) {
+                // Descriptor specifies its own DVB character-table prefix; flush the prior run.
+                result.append(extractTextFromDvb(chunk.buffer(), 0, chunk.length()));
+                chunk.clear();
+            }
+            chunk.append(textBytes, 0, textBytes.length);
+        }
+        if (chunk.length() > 0) {
+            result.append(extractTextFromDvb(chunk.buffer(), 0, chunk.length()));
+        }
+        return result.toString();
     }
 
     private static List<TsDescriptor> parseDescriptors(byte[] data, int offset, int limit) {
@@ -1556,8 +1770,9 @@ public class SectionParser {
         while (pos + 1 < limit) {
             int tag = data[pos] & 0xff;
             int length = data[pos + 1] & 0xff;
-            if (length <= 0) {
-                break;
+            if (length == 0) {
+                pos += 2;
+                continue;
             }
             if (limit < pos + length + 2) {
                 break;
@@ -1597,6 +1812,10 @@ public class SectionParser {
 
                 case DVB_DESCRIPTOR_TAG_SHORT_EVENT:
                     descriptor = parseDvbShortEvent(data, pos, pos + length + 2);
+                    break;
+
+                case DVB_DESCRIPTOR_TAG_EXTENDED_EVENT:
+                    descriptor = parseDvbExtendedEvent(data, pos, pos + length + 2);
                     break;
 
                 case DVB_DESCRIPTOR_TAG_CONTENT:
@@ -1999,22 +2218,106 @@ public class SectionParser {
         return new ShortEventDescriptor(language, eventName, text);
     }
 
+    private static TsDescriptor parseDvbExtendedEvent(byte[] data, int pos, int limit) {
+        // For details of DVB extended event descriptor, see ETSI EN 300 468 Table 56.
+        if (limit < pos + 8) {
+            Log.e(TAG, "Broken extended event descriptor.");
+            return null;
+        }
+        int descriptorNumber = (data[pos + 2] & 0xf0) >> 4;
+        int lastDescriptorNumber = data[pos + 2] & 0x0f;
+        String language = new String(data, pos + 3, 3, StandardCharsets.ISO_8859_1);
+        int lengthOfItems = data[pos + 6] & 0xff;
+        pos += 7;
+        if (pos + lengthOfItems >= limit) {
+            Log.e(TAG, "Broken extended event descriptor.");
+            return null;
+        }
+        pos += lengthOfItems;
+        int textLength = data[pos] & 0xff;
+        pos++;
+        if (pos + textLength > limit) {
+            Log.e(TAG, "Broken extended event descriptor.");
+            return null;
+        }
+        byte[] textBytes = Arrays.copyOfRange(data, pos, pos + textLength);
+        return new ExtendedEventDescriptor(
+                descriptorNumber, lastDescriptorNumber, language, textBytes);
+    }
+
     private static TsDescriptor parseDvbContent(byte[] data, int pos, int limit) {
-        // TODO: According to DVB Document A038 Table 27 to add a parser for content descriptor to
-        // get content genre.
-        return null;
+        // For details of DVB content descriptor, see ETSI EN 300 468 Table 27 & Table 28.
+        pos += 2;
+        HashSet<String> canonicalGenres = new HashSet<>();
+        while (pos + 2 <= limit) {
+            int nibble1 = (data[pos] & 0xf0) >> 4;
+            int nibble2 = data[pos] & 0x0f;
+            pos += 2;
+            String canonical = mapDvbContentNibbleToCanonicalGenre(nibble1, nibble2);
+            if (canonical != null) {
+                canonicalGenres.add(canonical);
+            }
+        }
+        if (canonicalGenres.isEmpty()) {
+            return null;
+        }
+        return new GenreDescriptor(
+                new String[0], canonicalGenres.toArray(new String[canonicalGenres.size()]));
+    }
+
+    @Nullable
+    private static String mapDvbContentNibbleToCanonicalGenre(int nibble1, int nibble2) {
+        switch (nibble1) {
+            case 0x1: // Movie / Drama
+                if (nibble2 == 0x4) {
+                    return Genres.COMEDY;
+                } else if (nibble2 == 0x5) {
+                    return Genres.DRAMA;
+                }
+                return Genres.MOVIES;
+            case 0x2: // News / Current affairs
+                return Genres.NEWS;
+            case 0x3: // Show / Game show
+                return Genres.ENTERTAINMENT;
+            case 0x4: // Sports
+                return Genres.SPORTS;
+            case 0x5: // Children's / Youth programmes
+                return Genres.FAMILY_KIDS;
+            case 0x6: // Music / Ballet / Dance
+                return Genres.MUSIC;
+            case 0x7: // Arts / Culture (without music)
+                return Genres.ARTS;
+            case 0x8: // Social / Political issues / Economics
+                return Genres.NEWS;
+            case 0x9: // Education / Science / Factual topics
+                if (nibble2 == 0x1) {
+                    return Genres.ANIMAL_WILDLIFE;
+                } else if (nibble2 == 0x2) {
+                    return Genres.TECH_SCIENCE;
+                }
+                return Genres.EDUCATION;
+            case 0xa: // Leisure hobbies
+                if (nibble2 == 0x1) {
+                    return Genres.TRAVEL;
+                } else if (nibble2 == 0x6) {
+                    return Genres.SHOPPING;
+                }
+                return Genres.LIFE_STYLE;
+            default:
+                return null;
+        }
     }
 
     private static TsDescriptor parseDvbParentalRating(byte[] data, int pos, int limit) {
-        // For details of DVB service descriptors, see DVB Document A038 Table 81.
+        // For details of DVB parental rating descriptor, see ETSI EN 300 468 Table 81.
         HashMap<String, Integer> ratings = new HashMap<>();
         pos += 2;
         while (pos + 4 <= limit) {
-            String countryCode = new String(data, pos, 3);
+            String countryCode = new String(data, pos, 3, StandardCharsets.ISO_8859_1);
             int rating = data[pos + 3] & 0xff;
             pos += 4;
-            if (rating > 15) {
-                // Rating > 15 means that the ratings is defined by broadcaster.
+            if (rating == 0 || rating > 15) {
+                // 0 is undefined; > 15 is broadcaster-defined.
                 continue;
             }
             ratings.put(countryCode, rating + 3);
@@ -2085,53 +2388,88 @@ public class SectionParser {
         if (length <= 0 || data.length < pos + length) {
             return "";
         }
+        String decoded;
         try {
             int firstByte = data[pos] & 0xff;
             if (firstByte >= 0x20) {
-                return new String(data, pos, length, "ISO-8859-1");
-            }
-            String charsetPrefix = "ISO-8859-";
-            switch (firstByte) {
-                case 0x01:
-                case 0x02:
-                case 0x03:
-                case 0x04:
-                case 0x05:
-                case 0x06:
-                case 0x07:
-                case 0x08:
-                case 0x09:
-                case 0x0A:
-                case 0x0B:
-                    String charset = charsetPrefix + (firstByte + 4);
-                    return new String(data, pos + 1, length - 1, charset);
-                case 0x10:
-                    if (length < 3) {
-                        Log.e(TAG, "Broken DVB text");
-                        return "";
-                    }
-                    int codeTable = data[pos + 2] & 0xff;
-                    if (data[pos + 1] == 0 && codeTable > 0 && codeTable <= 15) {
-                        return new String(
-                                data, pos + 3, length - 3, charsetPrefix + codeTable);
-                    }
-                    return new String(data, pos + 3, length - 3, "ISO-8859-1");
-                case 0x11:
-                case 0x14:
-                    return new String(data, pos + 1, length - 1, "UTF-16BE");
-                case 0x12:
-                    return new String(data, pos + 1, length - 1, "EUC-KR");
-                case 0x13:
-                    return new String(data, pos + 1, length - 1, "GB2312");
-                case 0x15:
-                    return new String(data, pos + 1, length - 1, StandardCharsets.UTF_8);
-                default:
-                    return new String(data, pos + 1, length - 1, "ISO-8859-1");
+                decoded = new String(data, pos, length, "ISO-8859-1");
+            } else {
+                String charsetPrefix = "ISO-8859-";
+                switch (firstByte) {
+                    case 0x01:
+                    case 0x02:
+                    case 0x03:
+                    case 0x04:
+                    case 0x05:
+                    case 0x06:
+                    case 0x07:
+                    case 0x08:
+                    case 0x09:
+                    case 0x0A:
+                    case 0x0B:
+                        String charset = charsetPrefix + (firstByte + 4);
+                        decoded = new String(data, pos + 1, length - 1, charset);
+                        break;
+                    case 0x10:
+                        if (length < 3) {
+                            Log.e(TAG, "Broken DVB text");
+                            return "";
+                        }
+                        int codeTable = data[pos + 2] & 0xff;
+                        if (data[pos + 1] == 0 && codeTable > 0 && codeTable <= 15) {
+                            decoded =
+                                    new String(
+                                            data, pos + 3, length - 3, charsetPrefix + codeTable);
+                        } else {
+                            decoded = new String(data, pos + 3, length - 3, "ISO-8859-1");
+                        }
+                        break;
+                    case 0x11:
+                    case 0x14:
+                        decoded = new String(data, pos + 1, length - 1, "UTF-16BE");
+                        break;
+                    case 0x12:
+                        decoded = new String(data, pos + 1, length - 1, "EUC-KR");
+                        break;
+                    case 0x13:
+                        decoded = new String(data, pos + 1, length - 1, "GB2312");
+                        break;
+                    case 0x15:
+                        decoded = new String(data, pos + 1, length - 1, StandardCharsets.UTF_8);
+                        break;
+                    default:
+                        decoded = new String(data, pos + 1, length - 1, "ISO-8859-1");
+                        break;
+                }
             }
         } catch (UnsupportedEncodingException e) {
             Log.e(TAG, "Unsupported text format.", e);
+            decoded = new String(data, pos, length);
         }
-        return new String(data, pos, length);
+        return cleanDvbControlCodes(decoded);
+    }
+
+    private static String cleanDvbControlCodes(String text) {
+        StringBuilder sb = null;
+        int len = text.length();
+        for (int i = 0; i < len; i++) {
+            char c = text.charAt(i);
+            if (c == '\u0086' || c == '\u0087' || c == '\ue086' || c == '\ue087') {
+                if (sb == null) {
+                    sb = new StringBuilder(len);
+                    sb.append(text, 0, i);
+                }
+            } else if (c == '\u008a' || c == '\ue08a') {
+                if (sb == null) {
+                    sb = new StringBuilder(len);
+                    sb.append(text, 0, i);
+                }
+                sb.append('\n');
+            } else if (sb != null) {
+                sb.append(c);
+            }
+        }
+        return sb != null ? sb.toString() : text;
     }
 
     private static boolean checkSanity(byte[] data) {
