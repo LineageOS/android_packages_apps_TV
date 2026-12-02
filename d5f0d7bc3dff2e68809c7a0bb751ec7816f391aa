@@ -16,6 +16,24 @@
       "message": "Sorry, but this chain is not submittable: 583 files changed, 8327 insertions(+), 19364 deletions(-)\n\nIf you want this shipped, first of all it should be forked to a custom lineage app instead of modifying the AOSP source so much, and second of all it should adhere to the charter rules regarding LLM assistants, because this change is too huge to believe that you understood all of it and can maintain it.",
       "revId": "d5f0d7bc3dff2e68809c7a0bb751ec7816f391aa",
       "serverId": "1ec6b3db-b2c1-4fa4-84a2-4c7efe89ba71"
+    },
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "a8292ea1_60b4c09e",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 3917
+      },
+      "writtenOn": "2026-12-02T00:17:53Z",
+      "side": 1,
+      "message": "I am using this as a test app to test the DVB-T adapter on nicepool as there are no other TV apps available AFAIK and no TV AIDL HAL either. \nI am not claiming to understand all/any changes.\nMaybe this won\u0027t go anywhere - maybe some #apps people can review it.\nI am also open to fork it and just ship it as \"blob\" on nicepool in case? The ASOP app seems abandonware - but it would be a pity to have nicepool shipping with DVB-T and no app (this one works/will work)",
+      "parentUuid": "36a3af9c_cd56416f",
+      "revId": "d5f0d7bc3dff2e68809c7a0bb751ec7816f391aa",
+      "serverId": "1ec6b3db-b2c1-4fa4-84a2-4c7efe89ba71"
     }
   ]
 }
