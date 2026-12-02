@@ -1,0 +1,21 @@
+{
+  "comments": [
+    {
+      "unresolved": false,
+      "key": {
+        "uuid": "36a3af9c_cd56416f",
+        "filename": "/PATCHSET_LEVEL",
+        "patchSetId": 1
+      },
+      "lineNbr": 0,
+      "author": {
+        "id": 4550
+      },
+      "writtenOn": "2026-12-02T00:12:19Z",
+      "side": 1,
+      "message": "Sorry, but this chain is not submittable: 583 files changed, 8327 insertions(+), 19364 deletions(-)\n\nIf you want this shipped, first of all it should be forked to a custom lineage app instead of modifying the AOSP source so much, and second of all it should adhere to the charter rules regarding LLM assistants, because this change is too huge to believe that you understood all of it and can maintain it.",
+      "revId": "d5f0d7bc3dff2e68809c7a0bb751ec7816f391aa",
+      "serverId": "1ec6b3db-b2c1-4fa4-84a2-4c7efe89ba71"
+    }
+  ]
+}
